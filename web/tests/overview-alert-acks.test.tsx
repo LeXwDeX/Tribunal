@@ -14,6 +14,30 @@ const broken = project({
   workspace: { state: 'error', last_error: 'clone failed', last_refresh_at: '2026-02-01T00:00:00Z' },
 })
 
+// Wraps a response so a test can wait until the client has read its body, then
+// yield one turn so the cache update (or its absence) has happened. This
+// replaces a fixed sleep, which could pass before the late response landed.
+function observeBody(response: Response): { response: Response; consumed: Promise<void> } {
+  const read = response.json.bind(response)
+  const consumed = new Promise<void>((done) => {
+    response.json = async () => {
+      const body = await read()
+      done()
+      return body
+    }
+  })
+  return { response, consumed }
+}
+
+const nextTurn = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+// Waits until nothing is fetching, then yields a few turns: React Query hands
+// results to observers on a timer, so one turn is not always enough.
+async function settle(queryClient: { isFetching: () => number }) {
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  for (let turn = 0; turn < 3; turn += 1) await nextTurn()
+}
+
 interface Calls {
   writes: { method: string; path: string; body?: unknown }[]
 }
@@ -106,6 +130,18 @@ describe('overview alert acks', () => {
     const panel = alertPanel()
     expect(await within(panel).findByText(/自上次已读后新增 1 个已结束评审为 INCOMPLETE/)).toBeInTheDocument()
     expect(within(panel).getByText('1 项')).toBeInTheDocument()
+  })
+
+  it('offers no read button for an aggregate alert whose hits carry no usable time', async () => {
+    const untimed = review({ id: 'u', status: 'completed', verdict: 'INCOMPLETE', created_at: '', finished_at: '' })
+    const calls = routeOverview({ incomplete: [untimed] })
+    renderWithProviders(<OverviewPage />, { route: '/' })
+    await screen.findByRole('heading', { name: '告警' })
+    const panel = alertPanel()
+    expect(await within(panel).findByText(/1 个已结束评审为 INCOMPLETE/)).toBeInTheDocument()
+    expect(within(panel).getByText('命中项缺少时间信息，无法标记已读')).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: '标记已读：评审未完成' })).not.toBeInTheDocument()
+    expect(calls.writes).toEqual([])
   })
 
   it('treats an aggregate alert as read while nothing finished after the watermark', async () => {
@@ -278,8 +314,10 @@ describe('overview alert acks', () => {
     await userEvent.click(button)
     await waitFor(() => expect(within(panel).queryByText(/group\/disabled 已停用/)).not.toBeInTheDocument())
 
-    stale[0](jsonResponse({ acks: [] }))
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    const late = observeBody(jsonResponse({ acks: [] }))
+    stale[0](late.response)
+    await late.consumed
+    await settle(queryClient)
     expect(within(panel).queryByText(/group\/disabled 已停用/)).not.toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: '显示已读（1）' })).toBeInTheDocument()
   })
@@ -311,14 +349,17 @@ describe('overview alert acks', () => {
     releases[0]()
     await waitFor(() => expect(within(panel).queryByText(/group\/disabled 已停用/)).not.toBeInTheDocument())
 
-    stale[0](jsonResponse({ acks: [] }))
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    const late = observeBody(jsonResponse({ acks: [] }))
+    stale[0](late.response)
+    await late.consumed
+    await settle(queryClient)
     expect(within(panel).queryByText(/group\/disabled 已停用/)).not.toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: '显示已读（1）' })).toBeInTheDocument()
   })
 
   it('keeps the load-failure notice when a write finishes after the acks read failed', async () => {
     const releases: (() => void)[] = []
+    let writeRead = false
     let reads = 0
     routeOverview({
       projects: [disabled],
@@ -327,7 +368,11 @@ describe('overview alert acks', () => {
         return reads === 1 ? jsonResponse({ acks: [] }) : jsonResponse({ error: { code: 'internal', message: 'boom' } }, 500)
       },
       put: (path, body) => new Promise<Response>((resolve) => {
-        releases.push(() => resolve(jsonResponse({ key: decodeURIComponent(path.split('/').pop()!), fingerprint: body.fingerprint, acked_at: '2026-11-27T10:00:00Z' })))
+        releases.push(() => {
+          const written = observeBody(jsonResponse({ key: decodeURIComponent(path.split('/').pop()!), fingerprint: body.fingerprint, acked_at: '2026-11-27T10:00:00Z' }))
+          written.consumed.then(() => { writeRead = true })
+          resolve(written.response)
+        })
       }),
     })
     const { queryClient } = renderWithProviders(<OverviewPage />, { route: '/' })
@@ -339,7 +384,8 @@ describe('overview alert acks', () => {
     void queryClient.refetchQueries({ queryKey: ['alert-acks'] })
     expect(await within(panel).findByText('已读记录加载失败，暂时显示全部告警，不能标记已读。')).toBeInTheDocument()
     releases[0]()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await waitFor(() => expect(writeRead).toBe(true))
+    await settle(queryClient)
 
     expect(within(panel).getByText('已读记录加载失败，暂时显示全部告警，不能标记已读。')).toBeInTheDocument()
     expect(within(panel).getByText(/group\/disabled 已停用/)).toBeInTheDocument()

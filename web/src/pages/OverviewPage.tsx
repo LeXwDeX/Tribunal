@@ -17,7 +17,7 @@ import { describeWorkspaceError } from '../lib/diagnostics'
 import { REVIEW_STAGES, deriveReviewStage } from '../lib/reviewStage'
 import {
   ALERT_KEY_PATTERN, REVIEW_FAILURE_FINGERPRINT, alertKey, aggregateAckState, disabledFingerprint, isAcked, providerAcked,
-  providerFingerprint, publicationFingerprint, retryFingerprint, tokenFingerprint, tokenStage, watermarkFingerprint,
+  hasTimedHit, providerFingerprint, publicationFingerprint, retryFingerprint, tokenFingerprint, tokenStage, watermarkFingerprint,
   workspaceFingerprint, type AlertAcks,
 } from '../lib/alertAcks'
 import styles from './pages.module.css'
@@ -34,6 +34,8 @@ interface Alert {
   /** Stored on ack; compared with the stored value to decide read state. */
   fingerprint: string
   acked: boolean
+  /** An aggregate with no parseable hit time has no watermark to store. */
+  noTime?: boolean
 }
 
 const ALERT_ACKS_KEY = ['alert-acks']
@@ -199,6 +201,7 @@ function buildAlerts(
     alerts.push({
       id: 'reviews-incomplete',
       fingerprint: watermarkFingerprint(incomplete.items, stored),
+      noTime: !hasTimedHit(incomplete.items),
       acked: state.acked,
       tone: 'warn',
       label: '评审未完成',
@@ -213,6 +216,7 @@ function buildAlerts(
     alerts.push({
       id: 'reviews-node-issues',
       fingerprint: watermarkFingerprint(nodeIssues, stored),
+      noTime: !hasTimedHit(nodeIssues),
       acked: state.acked,
       tone: 'warn',
       label: '评审节点异常',
@@ -365,7 +369,7 @@ export function OverviewPage() {
   // focus then is followed; a user who moved focus away keeps it where it is.
   // `fingerprint` is the value the cache must hold for the alert once the write
   // shows up (null after an undo); undefined means nothing is to be awaited.
-  const focusTarget = useRef<{ id: string; order: string[]; fingerprint: string | null | undefined; keep: boolean } | null>(null)
+  const focusTarget = useRef<{ id: string; order: string[]; fingerprint: string | null | undefined; keep: boolean; at: number } | null>(null)
 
   const projectNames = useMemo(
     () => new Map(projectsPage.items.map((project) => [project.id, project.path_with_namespace])),
@@ -414,7 +418,13 @@ export function OverviewPage() {
     if (!target || pendingAcks.has(target.id)) return
     const current = alerts.find((alert) => alert.id === target.id)
     // Wait until the ack cache reflects the write before moving focus.
-    if (current && target.fingerprint !== undefined && (ackMap.get(target.id) ?? null) !== target.fingerprint) return
+    if (current && target.fingerprint !== undefined && (ackMap.get(target.id) ?? null) !== target.fingerprint) {
+      // The cache changed after the write (another device, a failed read) and
+      // still does not hold the written value: it never will, so drop the
+      // hand-off instead of moving focus much later.
+      if (acksQuery.isError || acksQuery.dataUpdatedAt > target.at) focusTarget.current = null
+      return
+    }
     focusTarget.current = null
     if (!target.keep) return
     const active = document.activeElement
@@ -477,7 +487,7 @@ export function OverviewPage() {
         const applied = applyAckWrite((current) => ({
           acks: [saved, ...(current.acks || []).filter((ack) => ack.key !== saved.key)],
         }))
-        setFocusTarget(applied ? { id: alert.id, order, fingerprint: saved.fingerprint, keep } : null, alert.id)
+        setFocusTarget(applied ? { id: alert.id, order, fingerprint: saved.fingerprint, keep, at: Date.now() } : null, alert.id)
       } else {
         await deleteAlertAck(alert.id)
         await queryClient.cancelQueries({ queryKey: ALERT_ACKS_KEY })
@@ -485,10 +495,10 @@ export function OverviewPage() {
         const applied = applyAckWrite((current) => ({
           acks: (current.acks || []).filter((ack) => ack.key !== alert.id),
         }))
-        setFocusTarget(applied ? { id: alert.id, order, fingerprint: null, keep } : null, alert.id)
+        setFocusTarget(applied ? { id: alert.id, order, fingerprint: null, keep, at: Date.now() } : null, alert.id)
       }
     } catch (error) {
-      setFocusTarget({ id: alert.id, order, fingerprint: undefined, keep: holdsFocus() }, alert.id)
+      setFocusTarget({ id: alert.id, order, fingerprint: undefined, keep: holdsFocus(), at: Date.now() }, alert.id)
       toast.push('error', `${acked ? '标记已读' : '撤销已读'}失败：${errorMessage(error)}`)
     } finally {
       setPendingAcks((current) => {
@@ -618,7 +628,8 @@ export function OverviewPage() {
             {issuesPending || !acksSettled ? <div className={overview.state}><LoadingState label={pausedIssues ? '等待网络连接以继续异常检查…' : undefined} /></div> : null}
             {visibleAlerts.map((alert) => {
               const textId = `${alertIdPrefix}-${alert.id}`
-              const ackable = acksReady && ALERT_KEY_PATTERN.test(alert.id)
+              const keyFits = ALERT_KEY_PATTERN.test(alert.id)
+              const ackable = acksReady && keyFits && !alert.noTime
               return (
                 <div key={alert.id} className={classNames(overview.alert, alert.acked && overview.alertRead)}>
                   <Badge tone={alert.tone}>{alert.label}</Badge>
@@ -648,7 +659,7 @@ export function OverviewPage() {
                       {pendingAcks.has(alert.id) ? '保存中…' : alert.acked ? '撤销已读' : '已读'}
                     </Button>
                   ) : acksReady ? (
-                    <span className={overview.alertNote}>标识过长，无法标记已读</span>
+                    <span className={overview.alertNote}>{keyFits ? '命中项缺少时间信息，无法标记已读' : '标识过长，无法标记已读'}</span>
                   ) : null}
                 </div>
               )
