@@ -230,13 +230,17 @@ type CodeReviewOut struct {
 // ReviewOut is a standards or intent review channel. ToolGaps is code-owned,
 // as in CodeReviewOut.
 type ReviewOut struct {
-	Verdict        string           `json:"verdict" jsonschema:"enum=PASS,enum=BLOCKING"`
-	EvidenceStatus string           `json:"evidence_status" jsonschema:"enum=sufficient,enum=insufficient"`
-	Findings       []FindingOut     `json:"findings" jsonschema:"maxItems=200"`
-	EvidenceGaps   []string         `json:"evidence_gaps" jsonschema:"maxItems=100"`
-	Summary        string           `json:"summary" jsonschema:"minLength=1,maxLength=3000"`
-	ToolGaps       []string         `json:"tool_gaps,omitempty" jsonschema:"-"`
-	DiffReads      map[string][]int `json:"diff_reads,omitempty" jsonschema:"-"`
+	Verdict        string       `json:"verdict" jsonschema:"enum=PASS,enum=BLOCKING"`
+	EvidenceStatus string       `json:"evidence_status" jsonschema:"enum=sufficient,enum=insufficient"`
+	Findings       []FindingOut `json:"findings" jsonschema:"maxItems=200"`
+	EvidenceGaps   []string     `json:"evidence_gaps" jsonschema:"maxItems=100"`
+	// UnverifiableGaps lists what the review sandbox structurally cannot
+	// verify (executing code, reaching upstreams or other environments). It is
+	// optional, never blocks the verdict and is disclosed as a warning (#670).
+	UnverifiableGaps []string         `json:"unverifiable_gaps,omitempty" jsonschema:"maxItems=100"`
+	Summary          string           `json:"summary" jsonschema:"minLength=1,maxLength=3000"`
+	ToolGaps         []string         `json:"tool_gaps,omitempty" jsonschema:"-"`
+	DiffReads        map[string][]int `json:"diff_reads,omitempty" jsonschema:"-"`
 }
 
 // ReviewGateOut is the deterministic gate over the two review channels.
@@ -671,6 +675,14 @@ func (r ReviewOut) Validate() error {
 	}
 	for i, gap := range r.EvidenceGaps {
 		if err := checkText(fmt.Sprintf("evidence_gaps[%d]", i), gap, 2000, true); err != nil {
+			return err
+		}
+	}
+	if len(r.UnverifiableGaps) > 100 {
+		return invalid("unverifiable_gaps", "must contain at most 100 entries")
+	}
+	for i, gap := range r.UnverifiableGaps {
+		if err := checkText(fmt.Sprintf("unverifiable_gaps[%d]", i), gap, 2000, true); err != nil {
 			return err
 		}
 	}

@@ -287,7 +287,7 @@ func jsonTypeField(field string, typ reflect.Type) string {
 // The review contracts define these arrays; error fields alone omit their indices on some Go versions.
 func jsonArrayField(name string, root bool) bool {
 	switch name {
-	case "risk_reasons", "packages", "blocks", "files", "challenge_only", "findings", "evidence_gaps", "accepted", "rebutted",
+	case "risk_reasons", "packages", "blocks", "files", "challenge_only", "findings", "evidence_gaps", "unverifiable_gaps", "accepted", "rebutted",
 		"assumptions", "decisions", "new_findings", "extend_requests", "modules", "conventions", "build_and_test", "risk_hotspots", "review_focus":
 		return true
 	case "evidence":
@@ -328,7 +328,7 @@ func safeFeedbackField(field string) string {
 		}
 		switch name {
 		case "risk", "risk_reasons", "packages", "id", "blocks", "files", "focus", "provider", "run_reasoner", "challenge_only",
-			"summary", "findings", "verdict", "evidence_status", "evidence_gaps", "accepted", "rebutted", "node", "index", "reason",
+			"summary", "findings", "verdict", "evidence_status", "evidence_gaps", "unverifiable_gaps", "accepted", "rebutted", "node", "index", "reason",
 			"result_type", "severity", "dimension", "finding", "where", "why", "assumptions", "confidence", "path", "line", "side",
 			"category", "title", "body", "suggestion", "evidence", "start_line", "end_line", "root", "note", "status", "suggested_severity",
 			"decisions", "finding_id", "action", "new_findings", "extend_requests", "kind", "new_finding_index", "overview", "architecture",

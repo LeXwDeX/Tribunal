@@ -636,6 +636,7 @@ func (e *Executor) collectProposals(wf dag.WorkflowView) ([]Proposal, []DroppedF
 			// Collect evidence signals before incremental filtering: a filtered
 			// finding must not hide a missing-evidence declaration.
 			signals = append(signals, proposalUnresolved(proposal)...)
+			warnings = mergeWarnings(warnings, unverifiableWarnings(proposal))
 		case KindReasoner:
 			out, err := DecodeStrict[*ReasonerOut](node.Output)
 			if err != nil {
