@@ -15,7 +15,9 @@ const SAFE_KEY_ID = /^(?!x:)[A-Za-z0-9._:-]*$/
 // alertKey builds an alert's ack key. An id made only of key-safe characters
 // is used as is, so keys stored by earlier versions stay valid. Any other id
 // (for example a provider id with "/" or spaces) is replaced by "x:" plus the
-// hex of its UTF-8 bytes, which is injective and key-safe. A key that is still
+// hex of its UTF-8 bytes, which is key-safe and injective for well-formed
+// strings (a lone surrogate is encoded as U+FFFD by TextEncoder, and ids from
+// JSON responses never contain one). A key that is still
 // over the server's 128 characters fails ALERT_KEY_PATTERN, and the alert is
 // shown without an ack button and with a note saying why.
 export function alertKey(prefix: string, id: string | number): string {

@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LeXwDeX/tribunal/internal/config"
 	"github.com/LeXwDeX/tribunal/internal/gitlab"
+	"github.com/LeXwDeX/tribunal/internal/repo"
 	"github.com/LeXwDeX/tribunal/internal/workspace"
 )
 
@@ -171,6 +173,53 @@ func TestPrecheckDenialSkipsWaitPastFloor(t *testing.T) {
 				t.Fatalf("sleep calls = %v, want none past the floor", calls)
 			}
 		})
+	}
+}
+
+// A clock that steps back while the prechecks run must not stretch the wait
+// beyond the floor.
+func TestPrecheckDenialWaitCappedAtFloorWhenClockStepsBack(t *testing.T) {
+	for _, op := range precheckCalls {
+		t.Run(op.name, func(t *testing.T) {
+			f := newDenialFloorFixture(t, -3*time.Second, projectInvisible)
+
+			err := op.call(context.Background(), f.service, false)
+			assertUnifiedPrecheckDenial(t, err)
+			if calls := f.sleeper.recorded(); len(calls) != 1 || calls[0] != testDenialFloor {
+				t.Fatalf("sleep calls = %v, want one wait of the floor %v", calls, testDenialFloor)
+			}
+		})
+	}
+}
+
+// The production runtime must hand the default floor to the project service;
+// without it the padding silently turns off.
+func TestRuntimeWiresDefaultPrecheckDenialFloor(t *testing.T) {
+	cfg := &config.Config{
+		Workspace: config.WorkspaceConfig{Root: t.TempDir(), RunCleanupAfter: time.Hour},
+		Storage: config.StorageConfig{
+			LLMCallRetention:  time.Hour,
+			DeliveryRetention: time.Hour,
+			JobRetention:      time.Hour,
+			ContextVersions:   1,
+		},
+		Engine:   config.EngineConfig{MaxConcurrentNodes: 1, DefaultNodeTimeout: time.Minute},
+		Profiles: testProfiles(),
+	}
+	runtime, err := NewRuntime(context.Background(), cfg, RuntimeDeps{
+		Store:  openTestStore(t),
+		Cipher: newTestCipher(t),
+		GitLab: newRuntimeTestGitLab(),
+		LLM:    runtimeTestClients{},
+		Git:    repoGit{git: &repo.Git{}},
+	})
+	if err != nil {
+		t.Fatalf("NewRuntime: %v", err)
+	}
+	t.Cleanup(func() { _ = runtime.Close() })
+
+	if got := runtime.Projects().denialFloor; got != DefaultPrecheckDenialFloor {
+		t.Fatalf("runtime project service denialFloor = %v, want %v", got, DefaultPrecheckDenialFloor)
 	}
 }
 

@@ -467,8 +467,12 @@ export function OverviewPage() {
       // A read that started before this write must not land afterwards and
       // overwrite the cache with acks from before the write.
       await queryClient.cancelQueries({ queryKey: ALERT_ACKS_KEY })
+      // A read can also start while the request is in flight (window focus,
+      // reconnect) and reach the server before it, so the cancel is repeated
+      // once the write has returned, right before the cache is updated.
       if (acked) {
         const saved = await putAlertAck(alert.id, alert.fingerprint)
+        await queryClient.cancelQueries({ queryKey: ALERT_ACKS_KEY })
         const keep = holdsFocus()
         const applied = applyAckWrite((current) => ({
           acks: [saved, ...(current.acks || []).filter((ack) => ack.key !== saved.key)],
@@ -476,6 +480,7 @@ export function OverviewPage() {
         setFocusTarget(applied ? { id: alert.id, order, fingerprint: saved.fingerprint, keep } : null, alert.id)
       } else {
         await deleteAlertAck(alert.id)
+        await queryClient.cancelQueries({ queryKey: ALERT_ACKS_KEY })
         const keep = holdsFocus()
         const applied = applyAckWrite((current) => ({
           acks: (current.acks || []).filter((ack) => ack.key !== alert.id),
@@ -636,7 +641,7 @@ export function OverviewPage() {
                       className={classNames(overview.alertAck, pendingAcks.has(alert.id) && overview.alertAckBusy)}
                       aria-busy={pendingAcks.has(alert.id) || undefined}
                       aria-disabled={pendingAcks.has(alert.id) || undefined}
-                      aria-label={`${alert.acked ? '撤销已读' : '标记已读'}：${alert.label}`}
+                      aria-label={`${pendingAcks.has(alert.id) ? '正在保存' : alert.acked ? '撤销已读' : '标记已读'}：${alert.label}`}
                       aria-describedby={textId}
                       onClick={() => { void writeAck(alert, !alert.acked) }}
                     >

@@ -853,7 +853,9 @@ func (s *ProjectService) padPrecheckDenial(ctx context.Context, trusted bool, st
 	if trusted || s.denialFloor <= 0 || s.sleep == nil || !isPrecheckDenied(err) {
 		return
 	}
-	if remaining := s.denialFloor - s.now().Sub(start); remaining > 0 {
+	// The wait never exceeds the floor, even if the injected clock stepped back
+	// while the prechecks ran.
+	if remaining := min(s.denialFloor-s.now().Sub(start), s.denialFloor); remaining > 0 {
 		s.sleep(ctx, remaining)
 	}
 }

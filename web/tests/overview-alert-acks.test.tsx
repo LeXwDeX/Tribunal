@@ -284,6 +284,39 @@ describe('overview alert acks', () => {
     expect(within(panel).getByRole('button', { name: '显示已读（1）' })).toBeInTheDocument()
   })
 
+  it('ignores an acks read that starts while the write is in flight', async () => {
+    const stale: ((response: Response) => void)[] = []
+    const releases: (() => void)[] = []
+    let reads = 0
+    routeOverview({
+      projects: [disabled],
+      acks: () => {
+        reads += 1
+        if (reads === 1) return jsonResponse({ acks: [] })
+        return new Promise<Response>((resolve) => { stale.push(resolve) })
+      },
+      put: (path, body) => new Promise<Response>((resolve) => {
+        releases.push(() => resolve(jsonResponse({ key: decodeURIComponent(path.split('/').pop()!), fingerprint: body.fingerprint, acked_at: '2026-11-27T10:00:00Z' })))
+      }),
+    })
+    const { queryClient } = renderWithProviders(<OverviewPage />, { route: '/' })
+    await screen.findByRole('heading', { name: '告警' })
+    const panel = alertPanel()
+    await userEvent.click(await within(panel).findByRole('button', { name: '标记已读：已停用' }))
+    await waitFor(() => expect(releases).toHaveLength(1))
+    // Window focus or a reconnect starts a read after the write began; the
+    // server answers it with the list from before the write.
+    void queryClient.refetchQueries({ queryKey: ['alert-acks'] })
+    await waitFor(() => expect(stale).toHaveLength(1))
+    releases[0]()
+    await waitFor(() => expect(within(panel).queryByText(/group\/disabled 已停用/)).not.toBeInTheDocument())
+
+    stale[0](jsonResponse({ acks: [] }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(within(panel).queryByText(/group\/disabled 已停用/)).not.toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: '显示已读（1）' })).toBeInTheDocument()
+  })
+
   it('keeps the load-failure notice when a write finishes after the acks read failed', async () => {
     const releases: (() => void)[] = []
     let reads = 0
@@ -375,6 +408,9 @@ describe('overview alert acks', () => {
     await waitFor(() => expect(releases).toHaveLength(1))
 
     expect(button).toHaveTextContent('保存中…')
+    // The accessible name follows the busy state, or a screen reader would
+    // keep announcing the idle label while the button ignores clicks.
+    expect(within(panel).getByRole('button', { name: '正在保存：已停用' })).toBe(button)
     expect(button).toHaveAttribute('aria-busy', 'true')
     expect(button).toHaveAttribute('aria-disabled', 'true')
     expect(button).not.toBeDisabled()
