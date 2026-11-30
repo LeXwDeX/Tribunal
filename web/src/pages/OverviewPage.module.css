@@ -159,6 +159,13 @@
   align-self: flex-start;
 }
 
+.alertNote {
+  flex: none;
+  align-self: flex-start;
+  color: var(--muted-strong);
+  font-size: var(--fs-body-sm);
+}
+
 .alertRead .alertBody {
   color: var(--muted-strong);
 }

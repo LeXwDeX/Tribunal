@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ALERT_KEY_PATTERN,
   aggregateAckState,
+  alertKey,
   countSinceWatermark,
   disabledFingerprint,
   fnv1a,
@@ -140,5 +141,42 @@ describe('aggregate alert watermark', () => {
     expect(aggregateAckState([a, b], false, older)).toEqual({ acked: false, count: 2, plus: false, sinceAck: true })
     const all = watermarkFingerprint([a, b])
     expect(aggregateAckState([a, b], true, all)).toEqual({ acked: true, count: 2, plus: true, sinceAck: false })
+  })
+})
+
+describe('aggregate alert hits without a usable time', () => {
+  const timed = { created_at: '2026-11-27T09:00:00Z', finished_at: '2026-11-27T09:10:00Z' }
+
+  it('counts a hit with no parseable time as new instead of reading it as the epoch', () => {
+    const seen = watermarkFingerprint([timed])
+    expect(countSinceWatermark([{}, timed], seen)).toBe(1)
+    expect(countSinceWatermark([{ finished_at: 'garbage' }], seen)).toBe(1)
+    expect(countSinceWatermark([{}], '1970-01-01T00:00:00.000Z')).toBe(1)
+  })
+
+  it('does not let an untimed hit move the watermark', () => {
+    expect(watermarkFingerprint([{}, timed])).toBe('2026-11-27T09:10:00.000Z')
+    expect(aggregateAckState([{}], false, '1970-01-01T00:00:00.000Z')).toEqual({ acked: false, count: 1, plus: false, sinceAck: true })
+    expect(aggregateAckState([{}, timed], false, watermarkFingerprint([timed]))).toEqual({ acked: false, count: 1, plus: false, sinceAck: true })
+  })
+})
+
+describe('alert keys', () => {
+  it('keeps ids that already fit the server pattern unchanged', () => {
+    expect(alertKey('token', 42)).toBe('token-42')
+    expect(alertKey('provider', 'user:abc.v1_2-x')).toBe('provider-user:abc.v1_2-x')
+  })
+
+  it('encodes other characters by their UTF-8 bytes into a valid key', () => {
+    const key = alertKey('provider', 'org/model v1')
+    expect(key).toBe('provider-x:6f72672f6d6f64656c207631')
+    expect(ALERT_KEY_PATTERN.test(key)).toBe(true)
+    expect(alertKey('provider', '模型')).toBe('provider-x:e6a8a1e59e8b')
+    expect(alertKey('provider', 'org/a')).not.toBe(alertKey('provider', 'org/b'))
+  })
+
+  it('returns a key the server would reject when the id is too long to carry', () => {
+    expect(ALERT_KEY_PATTERN.test(alertKey('provider', 'm'.repeat(200)))).toBe(false)
+    expect(ALERT_KEY_PATTERN.test(alertKey('provider', 'a/'.repeat(40)))).toBe(false)
   })
 })
