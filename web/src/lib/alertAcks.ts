@@ -8,21 +8,28 @@
 /** Mirrors the server's key validation; alerts with other keys stay unackable. */
 export const ALERT_KEY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/
 
-// Ids starting with "x:" are encoded too, so a literal id can never equal an
-// encoded one.
-const SAFE_KEY_ID = /^(?!x:)[A-Za-z0-9._:-]*$/
+// Ids starting with "x:" or "u:" are encoded too, so a literal id can never
+// equal an encoded one.
+const SAFE_KEY_ID = /^(?!x:|u:)[A-Za-z0-9._:-]*$/
+// A lone surrogate is not valid UTF-16 text; TextEncoder would turn every one
+// into U+FFFD and make different ids share a key.
+const LONE_SURROGATE = /\p{Cs}/u
 
 // alertKey builds an alert's ack key. An id made only of key-safe characters
 // is used as is, so keys stored by earlier versions stay valid. Any other id
 // (for example a provider id with "/" or spaces) is replaced by "x:" plus the
-// hex of its UTF-8 bytes, which is key-safe and injective for well-formed
-// strings (a lone surrogate is encoded as U+FFFD by TextEncoder, and ids from
-// JSON responses never contain one). A key that is still
+// hex of its UTF-8 bytes, which is key-safe and injective. An id with a lone
+// surrogate has no UTF-8 form, so it gets "u:" plus the hex of its UTF-16 code
+// units instead. A key that is still
 // over the server's 128 characters fails ALERT_KEY_PATTERN, and the alert is
 // shown without an ack button and with a note saying why.
 export function alertKey(prefix: string, id: string | number): string {
   const text = String(id)
   if (SAFE_KEY_ID.test(text)) return `${prefix}-${text}`
+  if (LONE_SURROGATE.test(text)) {
+    const units = Array.from({ length: text.length }, (_, index) => text.charCodeAt(index).toString(16).padStart(4, '0')).join('')
+    return `${prefix}-u:${units}`
+  }
   const hex = Array.from(encoder.encode(text), (byte) => byte.toString(16).padStart(2, '0')).join('')
   return `${prefix}-x:${hex}`
 }
@@ -115,6 +122,11 @@ function finishedMs(hit: TimedHit): number | null {
   if (Number.isFinite(finished)) return finished
   const created = hit.created_at ? Date.parse(hit.created_at) : NaN
   return Number.isFinite(created) ? created : null
+}
+
+/** False when no hit carries a parseable time, so no watermark can be placed. */
+export function hasTimedHit(hits: readonly TimedHit[]): boolean {
+  return hits.some((hit) => finishedMs(hit) !== null)
 }
 
 // watermarkFingerprint stores max(finished_at) of the hit set the user saw.

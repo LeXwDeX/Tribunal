@@ -850,7 +850,7 @@ func registrationPrecheckDenied() *Error {
 // non-unified error keep their natural timing. The wait ends early when ctx
 // does; the denial is returned unchanged either way.
 func (s *ProjectService) padPrecheckDenial(ctx context.Context, trusted bool, start time.Time, err error) {
-	if trusted || s.denialFloor <= 0 || s.sleep == nil || !isPrecheckDenied(err) {
+	if trusted || s.denialFloor <= 0 || !isPrecheckDenied(err) {
 		return
 	}
 	// The wait never exceeds the floor, even if the injected clock stepped back

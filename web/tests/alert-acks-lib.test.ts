@@ -3,6 +3,7 @@ import {
   ALERT_KEY_PATTERN,
   aggregateAckState,
   alertKey,
+  hasTimedHit,
   countSinceWatermark,
   disabledFingerprint,
   fnv1a,
@@ -154,6 +155,13 @@ describe('aggregate alert hits without a usable time', () => {
     expect(countSinceWatermark([{}], '1970-01-01T00:00:00.000Z')).toBe(1)
   })
 
+  it('reports whether any hit can be placed on the timeline', () => {
+    expect(hasTimedHit([{}, { finished_at: 'garbage' }])).toBe(false)
+    expect(hasTimedHit([])).toBe(false)
+    expect(hasTimedHit([{}, timed])).toBe(true)
+    expect(hasTimedHit([{ created_at: timed.created_at }])).toBe(true)
+  })
+
   it('does not let an untimed hit move the watermark', () => {
     expect(watermarkFingerprint([{}, timed])).toBe('2026-11-27T09:10:00.000Z')
     expect(aggregateAckState([{}], false, '1970-01-01T00:00:00.000Z')).toEqual({ acked: false, count: 1, plus: false, sinceAck: true })
@@ -178,6 +186,15 @@ describe('alert keys', () => {
   it('encodes an id that starts with "x:" so it cannot equal an encoded id', () => {
     expect(alertKey('provider', 'x:2f')).toBe('provider-x:783a3266')
     expect(alertKey('provider', 'x:2f')).not.toBe(alertKey('provider', '/'))
+  })
+
+  it('keeps ids that differ only by a lone surrogate on different keys', () => {
+    const first = alertKey('provider', 'a\ud800')
+    const second = alertKey('provider', 'a\ud801')
+    expect(first).toBe('provider-u:0061d800')
+    expect(second).toBe('provider-u:0061d801')
+    expect(ALERT_KEY_PATTERN.test(first)).toBe(true)
+    expect(alertKey('provider', 'u:0061d800')).toBe('provider-x:753a3030363164383030')
   })
 
   it('returns a key the server would reject when the id is too long to carry', () => {
