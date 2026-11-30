@@ -2,7 +2,9 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [1.10.2] - 2026-11-30
+
+本版是以修复为主的补丁版本：不新增数据库迁移（迁移文件仍为 `0001`、`0003`–`0037` 共 36 个），没有配置变更，可只替换镜像升级与回退。
 
 ### 修复
 
@@ -11,6 +13,10 @@
   - 含孤立代理项的 provider ID 改用 `u:` 加 UTF-16 码元十六进制编码，不再与别的 ID 共用同一个键；以 `u:` 开头的字面 ID 同样编码；
   - 焦点交接在已读记录被别处更新、写入值已不在缓存里时直接丢弃，不再长期滞留。
 - **预检补时**：去掉补时处理里对 `sleep` 为空时静默放行的判断，补时下限为 0 以外时一定生效；运维文档写明下限是代码常量、只补不截的残余。
+
+### 变更
+
+- **发布流程的项目约定**（`AGENTS.md` 第 9 节）：自建 CI 改为只跑在发布候选（`main` 上的提交）上，PR 合并不再以它为门禁；候选提交与 `RESULT PASS` 摘要行记入 `docs/delivery-readiness.md`。
 
 ## [1.10.1] - 2026-11-30
 
@@ -671,6 +677,7 @@ v1.0.0 之后的第一个版本：产品改名为 Tribunal，修复 1.0 复审�
 
 首个版本（GitHub Pre-release），交付 M0–M6 范围：webhook 与持久化队列、DAG 调度、主 agent 编排、对抗核验与裁决、GitLab 发布、三种 LLM 协议、工作区、MCP 与 Skill、OAuth、项目授权、Web 控制台和统计。详见 [Release v1.0.0](https://github.com/LeXwDeX/Tribunal/releases/tag/v1.0.0)。
 
+[1.10.2]: https://github.com/LeXwDeX/Tribunal/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/LeXwDeX/Tribunal/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/LeXwDeX/Tribunal/compare/v1.9.2...v1.10.0
 [1.9.2]: https://github.com/LeXwDeX/Tribunal/compare/v1.9.1...v1.9.2
