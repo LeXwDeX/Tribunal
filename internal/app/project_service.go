@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -196,6 +197,11 @@ type ProjectService struct {
 	validationTimeout time.Duration
 	logger            *slog.Logger
 	now               func() time.Time
+	// denialFloor is the minimum time a non-trusted caller waits for the
+	// unified precheck denial; zero disables the padding. sleep waits for the
+	// remainder and returns early when the request's context ends.
+	denialFloor time.Duration
+	sleep       func(ctx context.Context, d time.Duration)
 	// Shared precheck caches; a zero TTL leaves all of them nil, which keeps
 	// every lookup a miss.
 	sharedMembershipCache *ttlCache[sharedMembershipResult]
@@ -224,6 +230,12 @@ type ProjectService struct {
 // ErrProjectValidationUnavailable reports that read-only validation was not
 // wired (no trusted GitLab root or no repository probe).
 var ErrProjectValidationUnavailable = errors.New("app: project validation is not configured")
+
+// DefaultPrecheckDenialFloor is the production minimum duration of the unified
+// precheck denial for non-trusted callers. It hides the timing difference
+// between a project the credential cannot see (one lookup) and a visible
+// project the registrant is not a member of (several lookups, some cached).
+const DefaultPrecheckDenialFloor = 2 * time.Second
 
 const (
 	defaultValidationTimeout = 30 * time.Second
@@ -278,6 +290,10 @@ type ProjectServiceConfig struct {
 	// Credentials receives the credential outcomes observed by the periodic
 	// token check. It is optional; without it the pass is disabled.
 	Credentials *CredentialHealthRegistry
+	// DenialFloor pads every unified precheck denial returned to a
+	// non-trusted caller to at least this long, measured from the start of
+	// Register or Validate. Zero disables the padding.
+	DenialFloor time.Duration
 	Logger      *slog.Logger
 	Now         func() time.Time
 }
@@ -327,6 +343,8 @@ func NewProjectService(cfg ProjectServiceConfig) (*ProjectService, error) {
 		validationTimeout:     timeout,
 		logger:                logger,
 		now:                   now,
+		denialFloor:           cfg.DenialFloor,
+		sleep:                 sleepContext,
 		sharedMembershipCache: newTTLCache[sharedMembershipResult](cfg.PrecheckCacheTTL, now),
 		registrantCache:       newTTLCache[struct{}](cfg.PrecheckCacheTTL, now),
 		provisioningCache:     newTTLCache[struct{}](cfg.PrecheckCacheTTL, now),
@@ -348,6 +366,13 @@ const projectAlreadyRegisteredMessage = "project is already registered; ask a pl
 // writes while the registrant's own access is verified separately. Webhooks
 // are created with the platform provisioning credential instead.
 func (s *ProjectService) Register(ctx context.Context, in RegisterInput) (*Registration, error) {
+	start := s.now()
+	registration, err := s.register(ctx, in)
+	s.padPrecheckDenial(ctx, in.TrustedPlatformAdmin, start, err)
+	return registration, err
+}
+
+func (s *ProjectService) register(ctx context.Context, in RegisterInput) (*Registration, error) {
 	ref, err := s.parseProjectRef(in.Project)
 	if err != nil {
 		return nil, validationError("invalid project", Detail{Field: "project", Message: "must be a positive numeric ID, namespace/path, or URL under the configured GitLab root"})
@@ -816,6 +841,35 @@ func registrationPrecheckDenied() *Error {
 		Detail{Field: "project", Message: "the project cannot be registered by this account"})
 }
 
+// padPrecheckDenial makes a non-trusted caller's unified denial last at least
+// denialFloor from start. Unifying the response text is not enough on its own:
+// a project the credential cannot see is denied after one GitLab lookup, while
+// a visible project the registrant is not a member of takes several (and
+// faster ones on a cache hit), so the elapsed time would still reveal whether
+// the shared bot can see the project. Trusted callers, successes and every
+// non-unified error keep their natural timing. The wait ends early when ctx
+// does; the denial is returned unchanged either way.
+func (s *ProjectService) padPrecheckDenial(ctx context.Context, trusted bool, start time.Time, err error) {
+	if trusted || s.denialFloor <= 0 || s.sleep == nil || !isPrecheckDenied(err) {
+		return
+	}
+	if remaining := s.denialFloor - s.now().Sub(start); remaining > 0 {
+		s.sleep(ctx, remaining)
+	}
+}
+
+// isPrecheckDenied reports whether err is exactly the unified denial built by
+// registrationPrecheckDenied.
+func isPrecheckDenied(err error) bool {
+	var appErr *Error
+	if !errors.As(err, &appErr) {
+		return false
+	}
+	want := registrationPrecheckDenied()
+	return appErr.Code == want.Code && appErr.Message == want.Message &&
+		appErr.Upstream == want.Upstream && slices.Equal(appErr.Details, want.Details)
+}
+
 // sharedBotCredentialError names the instance-wide credential when GitLab
 // rejects the shared token itself. The message never contains the token.
 func sharedBotCredentialError(status int) error {
@@ -939,6 +993,13 @@ func (s *ProjectService) hookToken(project *store.Project) (string, error) {
 // In shared-credential mode an empty AccessToken validates the shared bot and
 // the caller's membership through the same prechecks Register performs.
 func (s *ProjectService) Validate(ctx context.Context, in ValidateProjectInput) (*ProjectValidation, error) {
+	start := s.now()
+	validation, err := s.validate(ctx, in)
+	s.padPrecheckDenial(ctx, in.TrustedPlatformAdmin, start, err)
+	return validation, err
+}
+
+func (s *ProjectService) validate(ctx context.Context, in ValidateProjectInput) (*ProjectValidation, error) {
 	if s.gitLabOrigin == nil || s.probeRemote == nil {
 		return nil, ErrProjectValidationUnavailable
 	}
@@ -2075,4 +2136,17 @@ func newWebhookSecret() (string, error) {
 		return "", fmt.Errorf("app: generate webhook secret: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+// sleepContext waits for d or until ctx ends, whichever comes first.
+func sleepContext(ctx context.Context, d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+	}
 }

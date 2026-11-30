@@ -472,6 +472,7 @@ func NewRuntime(ctx context.Context, cfg *config.Config, deps RuntimeDeps) (*Run
 		ValidationTimeout: cfg.GitLab.RequestTimeout,
 		PrecheckCacheTTL:  cfg.Limits.PrecheckCacheTTL,
 		Credentials:       credentials,
+		DenialFloor:       DefaultPrecheckDenialFloor,
 		Logger:            logger,
 		Now:               now,
 	})
