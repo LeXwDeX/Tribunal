@@ -159,6 +159,11 @@
   align-self: flex-start;
 }
 
+.alertAckBusy {
+  cursor: progress;
+  opacity: 0.7;
+}
+
 .alertNote {
   flex: none;
   align-self: flex-start;

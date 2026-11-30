@@ -358,4 +358,30 @@ describe('overview alert acks', () => {
     expect(document.body).toHaveFocus()
     expect(within(panel).getByRole('button', { name: '显示已读（1）' })).not.toHaveFocus()
   })
+
+  it('shows a busy state on the focused button and ignores a second click while the write is in flight', async () => {
+    const releases: (() => void)[] = []
+    const calls = routeOverview({
+      projects: [disabled],
+      put: (path, body) => new Promise<Response>((resolve) => {
+        releases.push(() => resolve(jsonResponse({ key: decodeURIComponent(path.split('/').pop()!), fingerprint: body.fingerprint, acked_at: '2026-11-27T10:00:00Z' })))
+      }),
+    })
+    renderWithProviders(<OverviewPage />, { route: '/' })
+    await screen.findByRole('heading', { name: '告警' })
+    const panel = alertPanel()
+    const button = await within(panel).findByRole('button', { name: '标记已读：已停用' })
+    await userEvent.click(button)
+    await waitFor(() => expect(releases).toHaveLength(1))
+
+    expect(button).toHaveTextContent('保存中…')
+    expect(button).toHaveAttribute('aria-busy', 'true')
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button).not.toBeDisabled()
+    expect(button).toHaveFocus()
+    await userEvent.click(button)
+    expect(calls.writes).toHaveLength(1)
+    releases[0]()
+    await within(panel).findByText('无未读告警')
+  })
 })

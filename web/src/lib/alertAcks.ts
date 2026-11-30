@@ -8,7 +8,9 @@
 /** Mirrors the server's key validation; alerts with other keys stay unackable. */
 export const ALERT_KEY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/
 
-const SAFE_KEY_ID = /^[A-Za-z0-9._:-]*$/
+// Ids starting with "x:" are encoded too, so a literal id can never equal an
+// encoded one.
+const SAFE_KEY_ID = /^(?!x:)[A-Za-z0-9._:-]*$/
 
 // alertKey builds an alert's ack key. An id made only of key-safe characters
 // is used as is, so keys stored by earlier versions stay valid. Any other id

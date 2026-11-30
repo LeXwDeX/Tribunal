@@ -175,6 +175,11 @@ describe('alert keys', () => {
     expect(alertKey('provider', 'org/a')).not.toBe(alertKey('provider', 'org/b'))
   })
 
+  it('encodes an id that starts with "x:" so it cannot equal an encoded id', () => {
+    expect(alertKey('provider', 'x:2f')).toBe('provider-x:783a3266')
+    expect(alertKey('provider', 'x:2f')).not.toBe(alertKey('provider', '/'))
+  })
+
   it('returns a key the server would reject when the id is too long to carry', () => {
     expect(ALERT_KEY_PATTERN.test(alertKey('provider', 'm'.repeat(200)))).toBe(false)
     expect(ALERT_KEY_PATTERN.test(alertKey('provider', 'a/'.repeat(40)))).toBe(false)

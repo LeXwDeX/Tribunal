@@ -363,7 +363,9 @@ export function OverviewPage() {
   // neighbour when the row was hidden, so keyboard focus never drops to body.
   // `keep` is captured when the write settles: only a button that still held
   // focus then is followed; a user who moved focus away keeps it where it is.
-  const focusTarget = useRef<{ id: string; order: string[]; acked: boolean; keep: boolean } | null>(null)
+  // `fingerprint` is the value the cache must hold for the alert once the write
+  // shows up (null after an undo); undefined means nothing is to be awaited.
+  const focusTarget = useRef<{ id: string; order: string[]; fingerprint: string | null | undefined; keep: boolean } | null>(null)
 
   const projectNames = useMemo(
     () => new Map(projectsPage.items.map((project) => [project.id, project.path_with_namespace])),
@@ -412,7 +414,7 @@ export function OverviewPage() {
     if (!target || pendingAcks.has(target.id)) return
     const current = alerts.find((alert) => alert.id === target.id)
     // Wait until the ack cache reflects the write before moving focus.
-    if (current && current.acked !== target.acked) return
+    if (current && target.fingerprint !== undefined && (ackMap.get(target.id) ?? null) !== target.fingerprint) return
     focusTarget.current = null
     if (!target.keep) return
     const active = document.activeElement
@@ -433,12 +435,15 @@ export function OverviewPage() {
     }
     readToggle.current?.focus()
   })
-  // Applies a settled write to the acks cache. After a failed read the cache
-  // must stay failed: setQueryData would flip it back to success and drop the
-  // notice while the stored acks are unknown, so only the focus rule is left.
-  const applyAckWrite = (update: (current: AlertAckList | undefined) => AlertAckList): boolean => {
+  // Applies a settled write to the acks cache and reports whether it did.
+  // After a failed read the cache must stay failed: setQueryData would flip it
+  // back to success and drop the notice while the stored acks are unknown. A
+  // cache that was dropped meanwhile (for example on sign-out) is not rebuilt
+  // from the single written row either; the next read loads the real list.
+  const applyAckWrite = (update: (current: AlertAckList) => AlertAckList): boolean => {
     if (queryClient.getQueryState(ALERT_ACKS_KEY)?.status === 'error') return false
-    queryClient.setQueryData<AlertAckList>(ALERT_ACKS_KEY, update)
+    if (queryClient.getQueryData<AlertAckList>(ALERT_ACKS_KEY) === undefined) return false
+    queryClient.setQueryData<AlertAckList>(ALERT_ACKS_KEY, (current) => (current ? update(current) : current))
     return true
   }
   const writeAck = async (alert: Alert, acked: boolean) => {
@@ -454,19 +459,19 @@ export function OverviewPage() {
         const saved = await putAlertAck(alert.id, alert.fingerprint)
         const keep = holdsFocus()
         const applied = applyAckWrite((current) => ({
-          acks: [saved, ...(current?.acks || []).filter((ack) => ack.key !== saved.key)],
+          acks: [saved, ...(current.acks || []).filter((ack) => ack.key !== saved.key)],
         }))
-        focusTarget.current = applied ? { id: alert.id, order, acked: true, keep } : null
+        focusTarget.current = applied ? { id: alert.id, order, fingerprint: saved.fingerprint, keep } : null
       } else {
         await deleteAlertAck(alert.id)
         const keep = holdsFocus()
         const applied = applyAckWrite((current) => ({
-          acks: (current?.acks || []).filter((ack) => ack.key !== alert.id),
+          acks: (current.acks || []).filter((ack) => ack.key !== alert.id),
         }))
-        focusTarget.current = applied ? { id: alert.id, order, acked: false, keep } : null
+        focusTarget.current = applied ? { id: alert.id, order, fingerprint: null, keep } : null
       }
     } catch (error) {
-      focusTarget.current = { id: alert.id, order, acked: alert.acked, keep: holdsFocus() }
+      focusTarget.current = { id: alert.id, order, fingerprint: undefined, keep: holdsFocus() }
       toast.push('error', `${acked ? '标记已读' : '撤销已读'}失败：${errorMessage(error)}`)
     } finally {
       setPendingAcks((current) => {
@@ -605,9 +610,10 @@ export function OverviewPage() {
                     <Link to={alert.href} className={overview.alertAction}>{alert.action}</Link>
                   </div>
                   {ackable ? (
-                    // Not `loading`: that disables the button, and a disabled
-                    // button drops keyboard focus; the handler ignores clicks
-                    // while the write is pending instead.
+                    // Not `loading`/`disabled`: a disabled button drops keyboard
+                    // focus. While the write is pending the button is only
+                    // aria-disabled, shows "保存中…", and the handler ignores
+                    // clicks.
                     <Button
                       ref={(element) => {
                         if (element) ackButtons.current.set(alert.id, element)
@@ -615,13 +621,14 @@ export function OverviewPage() {
                       }}
                       variant="secondary"
                       size="sm"
-                      className={overview.alertAck}
+                      className={classNames(overview.alertAck, pendingAcks.has(alert.id) && overview.alertAckBusy)}
                       aria-busy={pendingAcks.has(alert.id) || undefined}
+                      aria-disabled={pendingAcks.has(alert.id) || undefined}
                       aria-label={`${alert.acked ? '撤销已读' : '标记已读'}：${alert.label}`}
                       aria-describedby={textId}
                       onClick={() => { void writeAck(alert, !alert.acked) }}
                     >
-                      {alert.acked ? '撤销已读' : '已读'}
+                      {pendingAcks.has(alert.id) ? '保存中…' : alert.acked ? '撤销已读' : '已读'}
                     </Button>
                   ) : acksReady ? (
                     <span className={overview.alertNote}>标识过长，无法标记已读</span>
