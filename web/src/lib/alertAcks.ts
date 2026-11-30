@@ -8,6 +8,25 @@
 /** Mirrors the server's key validation; alerts with other keys stay unackable. */
 export const ALERT_KEY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/
 
+// Ids starting with "x:" are encoded too, so a literal id can never equal an
+// encoded one.
+const SAFE_KEY_ID = /^(?!x:)[A-Za-z0-9._:-]*$/
+
+// alertKey builds an alert's ack key. An id made only of key-safe characters
+// is used as is, so keys stored by earlier versions stay valid. Any other id
+// (for example a provider id with "/" or spaces) is replaced by "x:" plus the
+// hex of its UTF-8 bytes, which is key-safe and injective for well-formed
+// strings (a lone surrogate is encoded as U+FFFD by TextEncoder, and ids from
+// JSON responses never contain one). A key that is still
+// over the server's 128 characters fails ALERT_KEY_PATTERN, and the alert is
+// shown without an ack button and with a note saying why.
+export function alertKey(prefix: string, id: string | number): string {
+  const text = String(id)
+  if (SAFE_KEY_ID.test(text)) return `${prefix}-${text}`
+  const hex = Array.from(encoder.encode(text), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return `${prefix}-x:${hex}`
+}
+
 /** Stored acks keyed by alert key, valued by fingerprint. */
 export type AlertAcks = ReadonlyMap<string, string>
 
@@ -90,30 +109,39 @@ interface TimedHit {
   finished_at?: string
 }
 
-function finishedMs(hit: TimedHit): number {
+/** finishedMs is null when a hit carries no parseable time at all. */
+function finishedMs(hit: TimedHit): number | null {
   const finished = hit.finished_at ? Date.parse(hit.finished_at) : NaN
   if (Number.isFinite(finished)) return finished
   const created = hit.created_at ? Date.parse(hit.created_at) : NaN
-  return Number.isFinite(created) ? created : 0
+  return Number.isFinite(created) ? created : null
 }
 
 // watermarkFingerprint stores max(finished_at) of the hit set the user saw.
 // created_at would lose a review created earlier that finishes later, and the
 // ack time would swallow hits that finished after loading but before the
-// click. The watermark never moves backwards.
+// click. The watermark never moves backwards. A hit with no parseable time
+// cannot be placed on the timeline: it does not move the watermark and always
+// counts as new (see countSinceWatermark), so it can never be read as epoch.
 export function watermarkFingerprint(hits: readonly TimedHit[], previous?: string): string {
   let max = 0
-  for (const hit of hits) max = Math.max(max, finishedMs(hit))
+  for (const hit of hits) max = Math.max(max, finishedMs(hit) ?? 0)
   const prior = previous ? Date.parse(previous) : NaN
   if (Number.isFinite(prior)) max = Math.max(max, prior)
   return new Date(max).toISOString()
 }
 
-/** Hits that finished after the stored watermark; an unreadable one counts all. */
+/**
+ * Hits that finished after the stored watermark. An unreadable watermark
+ * counts every hit, and a hit with no parseable time always counts as new.
+ */
 export function countSinceWatermark(hits: readonly TimedHit[], stored: string): number {
   const watermark = Date.parse(stored)
   if (!Number.isFinite(watermark)) return hits.length
-  return hits.filter((hit) => finishedMs(hit) > watermark).length
+  return hits.filter((hit) => {
+    const finished = finishedMs(hit)
+    return finished === null || finished > watermark
+  }).length
 }
 
 export interface AggregateAckState {

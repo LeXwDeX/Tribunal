@@ -20,9 +20,10 @@ interface Calls {
 
 function routeOverview(options: {
   projects?: unknown[]
+  models?: unknown[]
   incomplete?: unknown[]
   acks?: () => Response | Promise<Response>
-  put?: (path: string, body: { fingerprint: string }) => Response
+  put?: (path: string, body: { fingerprint: string }) => Response | Promise<Response>
   del?: (path: string) => Response | Promise<Response>
 }): Calls {
   const calls: Calls = { writes: [] }
@@ -41,6 +42,7 @@ function routeOverview(options: {
       return new Response(null, { status: 204 })
     }
     if (parsed.pathname === '/api/v1/stats') return jsonResponse({ runs: 1 })
+    if (parsed.pathname === '/api/v1/models') return jsonResponse({ models: options.models || [] })
     if (parsed.pathname === '/api/v1/projects') return jsonResponse({ projects: options.projects || [] })
     if (parsed.pathname === '/api/v1/reviews') {
       if (parsed.searchParams.get('verdict') === 'INCOMPLETE') return jsonResponse({ reviews: options.incomplete || [] })
@@ -253,5 +255,191 @@ describe('overview alert acks', () => {
     await userEvent.click(last)
     await within(panel).findByText('无未读告警')
     expect(within(panel).getByRole('button', { name: '显示已读（3）' })).toHaveFocus()
+  })
+
+  it('ignores a stale acks read that finishes after the write', async () => {
+    const stale: ((response: Response) => void)[] = []
+    let reads = 0
+    routeOverview({
+      projects: [disabled],
+      acks: () => {
+        reads += 1
+        if (reads === 1) return jsonResponse({ acks: [] })
+        return new Promise<Response>((resolve) => { stale.push(resolve) })
+      },
+    })
+    const { queryClient } = renderWithProviders(<OverviewPage />, { route: '/' })
+    await screen.findByRole('heading', { name: '告警' })
+    const panel = alertPanel()
+    const button = await within(panel).findByRole('button', { name: '标记已读：已停用' })
+    // A refetch started before the click is still in flight when the write lands.
+    void queryClient.refetchQueries({ queryKey: ['alert-acks'] })
+    await waitFor(() => expect(stale).toHaveLength(1))
+    await userEvent.click(button)
+    await waitFor(() => expect(within(panel).queryByText(/group\/disabled 已停用/)).not.toBeInTheDocument())
+
+    stale[0](jsonResponse({ acks: [] }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(within(panel).queryByText(/group\/disabled 已停用/)).not.toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: '显示已读（1）' })).toBeInTheDocument()
+  })
+
+  it('ignores an acks read that starts while the write is in flight', async () => {
+    const stale: ((response: Response) => void)[] = []
+    const releases: (() => void)[] = []
+    let reads = 0
+    routeOverview({
+      projects: [disabled],
+      acks: () => {
+        reads += 1
+        if (reads === 1) return jsonResponse({ acks: [] })
+        return new Promise<Response>((resolve) => { stale.push(resolve) })
+      },
+      put: (path, body) => new Promise<Response>((resolve) => {
+        releases.push(() => resolve(jsonResponse({ key: decodeURIComponent(path.split('/').pop()!), fingerprint: body.fingerprint, acked_at: '2026-11-27T10:00:00Z' })))
+      }),
+    })
+    const { queryClient } = renderWithProviders(<OverviewPage />, { route: '/' })
+    await screen.findByRole('heading', { name: '告警' })
+    const panel = alertPanel()
+    await userEvent.click(await within(panel).findByRole('button', { name: '标记已读：已停用' }))
+    await waitFor(() => expect(releases).toHaveLength(1))
+    // Window focus or a reconnect starts a read after the write began; the
+    // server answers it with the list from before the write.
+    void queryClient.refetchQueries({ queryKey: ['alert-acks'] })
+    await waitFor(() => expect(stale).toHaveLength(1))
+    releases[0]()
+    await waitFor(() => expect(within(panel).queryByText(/group\/disabled 已停用/)).not.toBeInTheDocument())
+
+    stale[0](jsonResponse({ acks: [] }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(within(panel).queryByText(/group\/disabled 已停用/)).not.toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: '显示已读（1）' })).toBeInTheDocument()
+  })
+
+  it('keeps the load-failure notice when a write finishes after the acks read failed', async () => {
+    const releases: (() => void)[] = []
+    let reads = 0
+    routeOverview({
+      projects: [disabled],
+      acks: () => {
+        reads += 1
+        return reads === 1 ? jsonResponse({ acks: [] }) : jsonResponse({ error: { code: 'internal', message: 'boom' } }, 500)
+      },
+      put: (path, body) => new Promise<Response>((resolve) => {
+        releases.push(() => resolve(jsonResponse({ key: decodeURIComponent(path.split('/').pop()!), fingerprint: body.fingerprint, acked_at: '2026-11-27T10:00:00Z' })))
+      }),
+    })
+    const { queryClient } = renderWithProviders(<OverviewPage />, { route: '/' })
+    await screen.findByRole('heading', { name: '告警' })
+    const panel = alertPanel()
+    await userEvent.click(await within(panel).findByRole('button', { name: '标记已读：已停用' }))
+    await waitFor(() => expect(releases).toHaveLength(1))
+    // The refetch fails while the write is still in flight.
+    void queryClient.refetchQueries({ queryKey: ['alert-acks'] })
+    expect(await within(panel).findByText('已读记录加载失败，暂时显示全部告警，不能标记已读。')).toBeInTheDocument()
+    releases[0]()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(within(panel).getByText('已读记录加载失败，暂时显示全部告警，不能标记已读。')).toBeInTheDocument()
+    expect(within(panel).getByText(/group\/disabled 已停用/)).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: /已读：/ })).not.toBeInTheDocument()
+  })
+
+  it('encodes a provider id that is not a valid key so the alert can still be acked', async () => {
+    const calls = routeOverview({ models: [{ id: 'org/model v1', display_name: 'Odd', stats_24h: { errors: 2 } }] })
+    renderWithProviders(<OverviewPage />, { route: '/' })
+    await screen.findByRole('heading', { name: '告警' })
+    const panel = alertPanel()
+    await userEvent.click(await within(panel).findByRole('button', { name: '标记已读：Provider' }))
+
+    await waitFor(() => expect(calls.writes).toHaveLength(1))
+    expect(decodeURIComponent(calls.writes[0].path)).toBe('/api/v1/alert-acks/provider-x:6f72672f6d6f64656c207631')
+    await waitFor(() => expect(within(panel).queryByText(/Odd 近 24 小时/)).not.toBeInTheDocument())
+  })
+
+  it('explains why an alert whose key is too long cannot be marked read', async () => {
+    const calls = routeOverview({ models: [{ id: 'm'.repeat(200), display_name: 'Long', stats_24h: { errors: 2 } }] })
+    renderWithProviders(<OverviewPage />, { route: '/' })
+    await screen.findByRole('heading', { name: '告警' })
+    const panel = alertPanel()
+    expect(await within(panel).findByText(/Long 近 24 小时有 2 次错误/)).toBeInTheDocument()
+    expect(within(panel).getByText('标识过长，无法标记已读')).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: /已读：/ })).not.toBeInTheDocument()
+    expect(calls.writes).toEqual([])
+  })
+
+  it('does not steal focus when the user moved it away while the write was in flight', async () => {
+    const releases: (() => void)[] = []
+    routeOverview({
+      projects: [disabled],
+      put: (path, body) => new Promise<Response>((resolve) => {
+        releases.push(() => resolve(jsonResponse({ key: decodeURIComponent(path.split('/').pop()!), fingerprint: body.fingerprint, acked_at: '2026-11-27T10:00:00Z' })))
+      }),
+    })
+    renderWithProviders(<OverviewPage />, { route: '/' })
+    await screen.findByRole('heading', { name: '告警' })
+    const panel = alertPanel()
+    await userEvent.click(await within(panel).findByRole('button', { name: '标记已读：已停用' }))
+    await waitFor(() => expect(releases).toHaveLength(1))
+    // The user clicks on empty page space; focus falls to body.
+    await userEvent.click(document.body)
+    expect(document.body).toHaveFocus()
+    releases[0]()
+    await within(panel).findByText('无未读告警')
+
+    expect(document.body).toHaveFocus()
+    expect(within(panel).getByRole('button', { name: '显示已读（1）' })).not.toHaveFocus()
+  })
+
+  it('shows a busy state on the focused button and ignores a second click while the write is in flight', async () => {
+    const releases: (() => void)[] = []
+    const calls = routeOverview({
+      projects: [disabled],
+      put: (path, body) => new Promise<Response>((resolve) => {
+        releases.push(() => resolve(jsonResponse({ key: decodeURIComponent(path.split('/').pop()!), fingerprint: body.fingerprint, acked_at: '2026-11-27T10:00:00Z' })))
+      }),
+    })
+    renderWithProviders(<OverviewPage />, { route: '/' })
+    await screen.findByRole('heading', { name: '告警' })
+    const panel = alertPanel()
+    const button = await within(panel).findByRole('button', { name: '标记已读：已停用' })
+    await userEvent.click(button)
+    await waitFor(() => expect(releases).toHaveLength(1))
+
+    expect(button).toHaveTextContent('保存中…')
+    // The accessible name follows the busy state, or a screen reader would
+    // keep announcing the idle label while the button ignores clicks.
+    expect(within(panel).getByRole('button', { name: '正在保存：已停用' })).toBe(button)
+    expect(button).toHaveAttribute('aria-busy', 'true')
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button).not.toBeDisabled()
+    expect(button).toHaveFocus()
+    await userEvent.click(button)
+    expect(calls.writes).toHaveLength(1)
+    releases[0]()
+    await within(panel).findByText('无未读告警')
+  })
+
+  it('keeps the focus hand-off of a write that settles together with another one', async () => {
+    const releases = new Map<string, () => void>()
+    routeOverview({
+      projects: [disabled, broken],
+      put: (path, body) => new Promise<Response>((resolve) => {
+        releases.set(decodeURIComponent(path.split('/').pop()!), () => resolve(jsonResponse({ key: decodeURIComponent(path.split('/').pop()!), fingerprint: body.fingerprint, acked_at: '2026-11-27T10:00:00Z' })))
+      }),
+    })
+    renderWithProviders(<OverviewPage />, { route: '/' })
+    await screen.findByRole('heading', { name: '告警' })
+    const panel = alertPanel()
+    await userEvent.click(await within(panel).findByRole('button', { name: '标记已读：已停用' }))
+    await userEvent.click(await within(panel).findByRole('button', { name: '标记已读：工作区' }))
+    await waitFor(() => expect(releases.size).toBe(2))
+    // The second (focused) write settles first, then the first one right after.
+    releases.get('workspace-43')!()
+    releases.get('disabled-42')!()
+    await within(panel).findByText('无未读告警')
+
+    expect(within(panel).getByRole('button', { name: '显示已读（2）' })).toHaveFocus()
   })
 })
