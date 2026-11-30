@@ -2,7 +2,9 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [1.10.1] - 2026-11-30
+
+本版是只含修复的补丁版本：不新增数据库迁移（迁移文件仍为 `0001`、`0003`–`0037` 共 36 个），没有配置变更，可只替换镜像升级与回退。
 
 ### 修复
 
@@ -659,6 +661,7 @@ v1.0.0 之后的第一个版本：产品改名为 Tribunal，修复 1.0 复审�
 
 首个版本（GitHub Pre-release），交付 M0–M6 范围：webhook 与持久化队列、DAG 调度、主 agent 编排、对抗核验与裁决、GitLab 发布、三种 LLM 协议、工作区、MCP 与 Skill、OAuth、项目授权、Web 控制台和统计。详见 [Release v1.0.0](https://github.com/LeXwDeX/Tribunal/releases/tag/v1.0.0)。
 
+[1.10.1]: https://github.com/LeXwDeX/Tribunal/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/LeXwDeX/Tribunal/compare/v1.9.2...v1.10.0
 [1.9.2]: https://github.com/LeXwDeX/Tribunal/compare/v1.9.1...v1.9.2
 [1.9.1]: https://github.com/LeXwDeX/Tribunal/compare/v1.9.0...v1.9.1
