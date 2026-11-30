@@ -446,6 +446,18 @@ export function OverviewPage() {
     queryClient.setQueryData<AlertAckList>(ALERT_ACKS_KEY, (current) => (current ? update(current) : current))
     return true
   }
+  // The slot holds one hand-off. A write that did not hold focus must not
+  // replace one that did, or the focused write's neighbour hand-off is lost
+  // when two writes settle together.
+  const setFocusTarget = (next: NonNullable<typeof focusTarget.current> | null, id: string) => {
+    const current = focusTarget.current
+    if (next === null) {
+      if (current?.id === id) focusTarget.current = null
+      return
+    }
+    if (current && current.keep && !next.keep) return
+    focusTarget.current = next
+  }
   const writeAck = async (alert: Alert, acked: boolean) => {
     if (pendingAcks.has(alert.id)) return
     const order = visibleAlerts.map((item) => item.id)
@@ -461,17 +473,17 @@ export function OverviewPage() {
         const applied = applyAckWrite((current) => ({
           acks: [saved, ...(current.acks || []).filter((ack) => ack.key !== saved.key)],
         }))
-        focusTarget.current = applied ? { id: alert.id, order, fingerprint: saved.fingerprint, keep } : null
+        setFocusTarget(applied ? { id: alert.id, order, fingerprint: saved.fingerprint, keep } : null, alert.id)
       } else {
         await deleteAlertAck(alert.id)
         const keep = holdsFocus()
         const applied = applyAckWrite((current) => ({
           acks: (current.acks || []).filter((ack) => ack.key !== alert.id),
         }))
-        focusTarget.current = applied ? { id: alert.id, order, fingerprint: null, keep } : null
+        setFocusTarget(applied ? { id: alert.id, order, fingerprint: null, keep } : null, alert.id)
       }
     } catch (error) {
-      focusTarget.current = { id: alert.id, order, fingerprint: undefined, keep: holdsFocus() }
+      setFocusTarget({ id: alert.id, order, fingerprint: undefined, keep: holdsFocus() }, alert.id)
       toast.push('error', `${acked ? '标记已读' : '撤销已读'}失败：${errorMessage(error)}`)
     } finally {
       setPendingAcks((current) => {

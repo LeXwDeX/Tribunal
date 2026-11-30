@@ -384,4 +384,26 @@ describe('overview alert acks', () => {
     releases[0]()
     await within(panel).findByText('无未读告警')
   })
+
+  it('keeps the focus hand-off of a write that settles together with another one', async () => {
+    const releases = new Map<string, () => void>()
+    routeOverview({
+      projects: [disabled, broken],
+      put: (path, body) => new Promise<Response>((resolve) => {
+        releases.set(decodeURIComponent(path.split('/').pop()!), () => resolve(jsonResponse({ key: decodeURIComponent(path.split('/').pop()!), fingerprint: body.fingerprint, acked_at: '2026-11-27T10:00:00Z' })))
+      }),
+    })
+    renderWithProviders(<OverviewPage />, { route: '/' })
+    await screen.findByRole('heading', { name: '告警' })
+    const panel = alertPanel()
+    await userEvent.click(await within(panel).findByRole('button', { name: '标记已读：已停用' }))
+    await userEvent.click(await within(panel).findByRole('button', { name: '标记已读：工作区' }))
+    await waitFor(() => expect(releases.size).toBe(2))
+    // The second (focused) write settles first, then the first one right after.
+    releases.get('workspace-43')!()
+    releases.get('disabled-42')!()
+    await within(panel).findByText('无未读告警')
+
+    expect(within(panel).getByRole('button', { name: '显示已读（2）' })).toHaveFocus()
+  })
 })
