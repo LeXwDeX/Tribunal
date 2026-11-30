@@ -162,22 +162,31 @@ the evidence.
 
 ## 9. Development and release workflow
 
-The general release workflow (self-hosted CI → GitHub Runner → human review → tag + GitHub Release) is defined in the maintainer's global agent instructions; this section records only project-specific requirements.
+The general release workflow (local verification per PR → self-hosted CI on the release candidate → GitHub Runner → human review → tag + GitHub Release) is defined in the maintainer's global agent instructions; this section records only project-specific requirements.
 
-1. **Development (self-hosted CI).** PRs merge through the merge gate below. Exit: all known issues for the release are resolved, `CHANGELOG.md` and `docs/delivery-readiness.md` are updated for the release, and a release candidate commit on `main` is chosen. The candidate is frozen once chosen; a new commit on `main` makes a new candidate that restarts stage 2.
+1. **Development.** PRs merge through the merge gate below. Exit: all known issues for the release are resolved, `CHANGELOG.md` and `docs/delivery-readiness.md` are updated for the release, a release candidate commit on `main` is chosen, and the self-hosted CI reports `RESULT PASS` for that exact commit. The candidate is frozen once chosen; a new commit on `main` makes a new candidate that restarts stage 2.
 2. **GitHub Runner.** Run all `ci.yml` jobs (`go`, `web`, `docker`) for the release candidate commit on `main` (the automatic run from its push to `main`, or a manual dispatch on that commit); all three must pass for that exact commit. A failure sends the work back to stage 1; the fix goes through a normal PR and stage 2 reruns on the new candidate.
 3. **Human review on production.** Review the same candidate (same commit and image). Each production deployment needs explicit maintainer approval and follows the Rollback rule below and the backup rule in section 10. A problem found sends the work back to stage 1.
 4. **Tag and release.** A maintainer, or an agent explicitly authorized for that release, tags `vX.Y.Z` on the exact commit that passed stages 2 and 3 and publishes the GitHub Release. The release note distinguishes verified scope from remaining gaps.
 
-### Self-hosted CI (stage 1 merge gate)
+### Merge gate (stage 1)
 
-The self-hosted CI is a Docker-based runner on the development/test environment, outside GitHub Actions. It is the merge gate for every PR. Its rules:
+What must be verified before a PR merges, and when CI runs, is defined in the maintainer's global agent instructions, not in this file. A PR merge needs no CI run. The project facts those instructions rely on:
+
+- **Checks and review.** The scoped checks are in section 7 and the review workflow in section 8.
+- **Smoke.** A running instance: a local run, or the development/test environment when the Issue requires real-deployment acceptance.
+- **Evidence.** It goes in the PR: the tested commit SHA, the commands, and their raw output or log.
+- **GitHub Actions.** Every push to a branch with an open PR starts a run; merging does not wait for it.
+
+### Self-hosted CI (release candidate)
+
+The self-hosted CI is a Docker-based runner on the development/test environment, outside GitHub Actions. It runs on a release candidate, not on a PR head. Its facts:
 
 - **Location.** The `ci/` subdirectory of the project's deployment directory holds the Dockerfile, the run and client scripts, the README, `inbox/` and `runs/`. Image and cache-volume names use the project prefix.
 - **Usage.** The client sends the revision under test as a git bundle to `inbox/`. Each run writes `runs/<time>-<sha>/summary.txt`, whose last line is `RESULT PASS` or `RESULT FAIL`, with per-job logs in the same directory. A full run takes several minutes.
 - **Coverage.** It runs the same steps as the `go`, `web` and `docker` jobs in `ci.yml` and must be kept in sync with that file. A PASS means all three passed for that exact commit.
-- **Trust and isolation.** Pull requests from forks are not submitted until a maintainer has reviewed the code and judged it trusted. The runner stores no GitHub credentials.
-- **Merge gate.** A PR merges only when the self-hosted CI reports `RESULT PASS` for the PR head after it is brought up to date with the latest `main` (a green run on an outdated base does not count) and the applicable review workflow (section 8) is complete. Development does not wait for GitHub Actions results. The PR states the tested commit SHA and the `RESULT PASS` summary line.
+- **Trust and isolation.** Only commits on `main` are submitted, so code from a fork reaches the runner only after a maintainer has reviewed and merged it. The runner stores no GitHub credentials.
+- **Record.** `docs/delivery-readiness.md` records the tested commit SHA and the `RESULT PASS` summary line of the candidate.
 
 ### GitHub Runner (stage 2)
 
