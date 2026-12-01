@@ -4,7 +4,7 @@ This file is the single instruction file for every coding agent and contributor 
 
 ## 1. Project
 
-Tribunal is a multi-agent code review service for GitLab CE merge requests. It ships as a Go server with an embedded React console, SQLite storage and Docker Compose deployment. The project is licensed under the Apache License, Version 2.0. User-facing documentation is written in Chinese; source code, comments, commit subjects and this file are written in English unless a file states otherwise.
+Tribunal is a multi-agent code review service for GitLab CE merge requests. It ships as a Go server with an embedded React console, SQLite storage and Docker Compose deployment. The project is licensed under the Apache License, Version 2.0.
 
 Goals:
 
@@ -91,7 +91,7 @@ A filter that matches nothing still exits 0 (`[no tests to run]` in Go, every te
 - **Dependencies.** Add a dependency only when the Issue justifies it. Check the license, run `go mod verify`, regenerate the license bundle, and keep `web` free of unjustified npm packages.
 - **Secrets.** Never commit tokens, keys, `.env` files, webhook secrets or request bodies that may contain them, and never put credentials in a PR, an Issue or a log. Report a vulnerability through the private security advisory process, not a public Issue.
 - **Generated artifacts.** `web/dist` is committed because the Go binary embeds it (rebuild rules: section 6). Local environment files, editor state and agent scratch files stay untracked.
-- **Documentation.** User-visible documentation is Chinese. Update `CHANGELOG.md` for user-visible changes, `docs/operations.md` for operational behavior, and `docs/delivery-readiness.md` for verification status. Documentation-only PRs follow the reduced review chain in section 8.
+- **Documentation.** User-visible documentation is Chinese. Update `CHANGELOG.md` for user-visible changes, `docs/operations.md` for operational behavior, and `docs/delivery-readiness.md` for verification status. Documentation-only PRs follow the documentation-only rule in section 8.
 - **Release authority.** Tags and GitHub Releases follow stage 4 of the development and release workflow (section 9). Use semantic versioning; breaking changes require a major version and a written migration path.
 
 ## 5. Architecture and backend conventions
@@ -135,30 +135,23 @@ A filter that matches nothing still exits 0 (`[no tests to run]` in Go, every te
 - **Flakiness.** If a check fails intermittently, rerun once, record the failing test and the run, and open an Issue if it recurs. Do not mark a flaky test as passed, skip it silently, or weaken an assertion. A green rerun is evidence only when the same commit is identified.
 - **Isolation from environments.** Do not hardcode internal hosts, ports, tokens, project IDs or deployment paths in tests or documentation examples. Use environment variables, fixtures or placeholders.
 - **GitLab integration tests.** Opt-in tests that call a real GitLab Markdown or labels API read `TRIBUNAL_TEST_GITLAB_HOST` and `TRIBUNAL_TEST_GITLAB_PROJECT`. The GL issue-reference test reads `TRIBUNAL_TEST_GITLAB_HOST`, `TRIBUNAL_TEST_GITLAB_ISSUE_PROJECT` and `TRIBUNAL_TEST_GITLAB_ISSUE_IID`; it does not need `TRIBUNAL_TEST_GITLAB_PROJECT`. All require `TRIBUNAL_TEST_GITLAB_MARKDOWN=1`. When a required variable is unset, the test skips with the missing variable name. A skip is not a PASS: delivery reports must still list the unrun real-environment check as BLOCKED.
-- **Real environments and credentials.** Real-deployment, Docker, real GitLab and real LLM API tests require the user to provide the test server, Docker daemon, GitLab project and LLM API key/endpoint. Do not assume they exist, do not reuse production credentials, and do not silently replace a missing environment with mocks. If the environment or credential is missing, report the check as BLOCKED, name what is missing, and continue only with local or CI checks. Ask the user for the environment when the Issue's acceptance criteria require it.
+- **Real environments and credentials.** Real-deployment, Docker, real GitLab and real LLM API tests run directly on the development/test environment described in the maintainer's global agent instructions; no per-run approval is needed there. Never reuse production credentials, and do not silently replace a missing environment with mocks. If a required credential (GitLab project token, LLM API key/endpoint) is missing from the development/test environment's untracked env file, report the check as BLOCKED, name what is missing, and continue only with local or CI checks.
 - **Documentation checks.** For documentation changes, verify links and anchors, command examples and factual claims.
 - **No test-only backdoors.** Do not add production branches that exist only to make a test pass. Extract a seam or inject a dependency instead.
 - **Test names and failures.** Name tests after the behavior, not the implementation. Failure messages must identify the input and the expected result without printing secrets.
 
 ## 8. Development review workflow
 
-Every behavior change and every user-visible document change goes through these stages before merge, unless the reduced chain below applies. A PR that skips a stage is not ready.
+Every behavior change and every user-visible document change is reviewed before merge. The main agent performs the review itself; no dedicated review subagents are used. A PR that skips a stage is not ready.
 
-1. **Independent review** — a `review` subagent reads the real diff, callers, tests, and evidence. Give it the Issue, the diff range, and the evidence; do not give it the author's conclusion.
-2. **Three-way review** — run the development review subagents `reasoner`, `verify`, and `review` in parallel on the same diff. `reasoner` stress-tests logic, boundaries, races, and failure paths; `verify` reruns the scoped checks and reports PASS/FAIL/BLOCKED; `review` checks requirements, compatibility, and the evidence chain. These are development subagents, distinct from the product's review blocks with the same names.
-3. **Adversarial review** — run several independent reviewers with distinct lenses (for example security/secrets, concurrency/correctness, accessibility/regression, documentation/claims). The goal is to find collective blind spots, not to repeat the first review.
-4. **Adjudication and evidence check** — the main agent deduplicates findings, classifies P1/P2/P3, and re-checks every material claim against source or a reproducible command. P1 is blocking; P2/P3 are non-blocking unless explicitly marked blocking with a reason.
-5. **Fix and re-review** — fix confirmed findings with a regression test that fails before the fix. A blocking finding needs a new independent review of the fix; never self-approve a blocking change.
-6. **Structured report** — publish a report on the Issue or PR with an overall status, one unit per finding, the author's reply, and the reviewer's reply to that reply. Mark each unit resolved, accepted, or blocking. Disclose unverified items and environment blockers.
+1. **Review** — read the real diff, callers, tests and evidence against the Issue's acceptance criteria. Check requirements, compatibility, logic, boundaries, races and failure paths, and rerun the scoped checks.
+2. **Adjudication and evidence check** — deduplicate findings, classify P1/P2/P3, and re-check every material claim against source or a reproducible command. P1 is blocking; P2/P3 are non-blocking unless explicitly marked blocking with a reason.
+3. **Fix and re-review** — fix confirmed findings with a regression test that fails before the fix. A blocking finding needs a maintainer's review of the fix; never self-approve a blocking change.
+4. **Structured report** — publish a report on the Issue or PR with an overall status, one unit per finding, the author's reply, and the reviewer's reply to that reply. Mark each unit resolved, accepted, or blocking. Disclose unverified items and environment blockers.
 
-A documentation-only PR may use a reduced chain: independent review plus evidence check, and it still publishes a short report (on the Issue, the PR, or both). A documentation finding is verified with links, formatting, or fact checks instead of a regression test; a blocking documentation finding still needs a new independent review of the fix. It still must not fabricate verification.
+A documentation-only PR may skip step 1's scoped test run: it is verified with links, formatting and fact checks instead of a regression test, and it still publishes a short report. It must not fabricate verification.
 
-If a stage cannot run because a credential, environment, an external service, or the required agent capability is missing, name the missing stage and why. Do not replace it with CI alone.
-
-When the named subagents are unavailable, the same checks may be performed manually
-by separate reviewers: one independent code review, one logic and boundary pass,
-one scoped test run, and one adversarial pass. Record who performed each check and
-the evidence.
+If a stage cannot run because a credential, environment or external service is missing, name the missing stage and why. Do not replace it with CI alone.
 
 ## 9. Development and release workflow
 
@@ -224,10 +217,9 @@ Only dispatch trusted branch code to a self-hosted runner: untrusted code can pe
 ## 11. Agent workflow
 
 - Read this file, then `docs/handoff.md` in the primary checkout if it exists, and the open Issues before starting work. Do not redo completed Issues.
-- Prefer a subagent or a bounded task for long-running monitoring. Do not use `sleep` or a foreground `--watch` to wait for CI; run the self-hosted CI client in the background and read its `summary.txt`. After starting a PR, continue independent work or report progress and end the turn only when a background callback is configured and verified to wake the session. If no such callback exists or it is unreliable, use a monitored subagent with an explicit timeout, or report the limitation instead of silently waiting.
+- Do not use `sleep` or a foreground `--watch` to wait for CI; run the self-hosted CI client in the background and read its `summary.txt`. After starting a PR, continue independent work or report progress and end the turn only when a background callback is configured and verified to wake the session. If no such callback exists or it is unreliable, report the limitation instead of silently waiting.
 - Use SpecGit as required by the repository. If a checkpoint belongs to another branch, use a separate worktree and initialize it from the main declaration instead of overwriting the checkpoint.
 - Respect permission prompts. Do not bypass a denied command, a protected branch or a credential boundary. Stop and ask when the next action needs human authorization or a secret.
-- A subagent's finding is a lead, not a fact. Verify it against source or a reproducible command before reporting or acting on it.
 - Keep the final report short: what changed, what was verified, what was not verified, and the remaining risk.
 
 The SpecGit section below describes the maintainer's local checkpoint setup. External
