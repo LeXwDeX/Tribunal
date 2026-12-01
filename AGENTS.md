@@ -169,7 +169,7 @@ What must be verified before a PR merges, and when CI runs, is defined in the ma
 - **Checks and review.** The scoped checks are in section 7 and the review workflow in section 8.
 - **Smoke.** A running instance: a local run, or the development/test environment when the Issue requires real-deployment acceptance.
 - **Evidence.** It goes in the PR: the tested commit SHA, the commands, and their raw output or log.
-- **GitHub Actions.** Every push to a branch with an open PR starts a run; merging does not wait for it.
+- **GitHub Actions.** Pull requests and topic-branch pushes do not trigger a run. A run starts only from a push to `main` or a manual dispatch; merging does not wait for it.
 
 ### Self-hosted CI (release candidate)
 
@@ -185,7 +185,7 @@ The self-hosted CI is a Docker-based runner outside GitHub Actions. It runs on a
 
 GitHub Actions workflows live in `.github/workflows/`; triggers, job layout, runner selection and manual dispatch inputs are defined only there. A self-hosted runner used by the `go` job belongs to GitHub Actions; it is not the self-hosted CI.
 
-Only dispatch trusted branch code to a self-hosted runner: untrusted code can persistently compromise that machine. Pull requests from branches of this repository run the `go` job on it automatically, so push only trusted code to branches of this repository; untrusted contributions come from forks. This is an operational requirement, not a security boundary enforced automatically by GitHub or `ci.yml`. Anyone who can modify a workflow file can request a self-hosted runner; runner access controls may restrict whether it executes. Runner labels select any runner that carries them, not a specific machine. Verify runner isolation and its Docker, Docker Compose, Go, Node, Bash, Python 3 and race-enabled C compiler prerequisites before use.
+Only dispatch trusted branch code to a self-hosted runner: untrusted code can persistently compromise that machine. Pull requests do not trigger the workflow; only a push to `main` or a manual dispatch does, so dispatch only trusted branch code and keep untrusted contributions in forks until a maintainer has reviewed them. This is an operational requirement, not a security boundary enforced automatically by GitHub or `ci.yml`. Anyone who can modify a workflow file can request a self-hosted runner; runner access controls may restrict whether it executes. Runner labels select any runner that carries them, not a specific machine. Verify runner isolation and its Docker, Docker Compose, Go, Node, Bash, Python 3 and race-enabled C compiler prerequisites before use.
 
 ### Acceptance rules
 
