@@ -173,7 +173,7 @@ What must be verified before a PR merges, and when CI runs, is defined in the ma
 
 ### Self-hosted CI (release candidate)
 
-The self-hosted CI is a Docker-based runner on the development/test environment, outside GitHub Actions. It runs on a release candidate, not on a PR head. Its facts:
+The self-hosted CI is a Docker-based runner outside GitHub Actions. It runs on a release candidate, not on a PR head. Its facts:
 
 - **Location.** The `ci/` subdirectory of the project's deployment directory holds the Dockerfile, the run and client scripts, the README, `inbox/` and `runs/`. Image and cache-volume names use the project prefix.
 - **Usage.** The client sends the revision under test as a git bundle to `inbox/`. Each run writes `runs/<time>-<sha>/summary.txt`, whose last line is `RESULT PASS` or `RESULT FAIL`, with per-job logs in the same directory. A full run takes several minutes.
