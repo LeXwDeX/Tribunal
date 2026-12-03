@@ -1782,6 +1782,8 @@ tribunalctl projects retry-onboarding <项目 ID>
 
 评审以 `review execution failed` 结束且不会重试时，服务端会记录 WARN `review run failed permanently`，字段为 `project_id`、`mr_iid`、`generation`、`error_class` 和 `stage`；不记录原始错误。先按 `project_id` 与 `mr_iid` 定位该次评审，再看 `stage` 判断失败发生在哪一环节：`control`、`inputs`、`config`、`execution`、`prepare`、`graph`、`workflow`。`error_class` 给出失败类别，两者结合缩小排查范围；若怀疑与模型有关，到「模型与档位」页核对档位覆盖引用的模型是否存在且未被删除。处理后重新触发评审。
 
+`stage=prepare` 的失败类别细分为 `prepare_project`（读取项目信息）、`prepare_fetch`（拉取 MR 引用）、`prepare_head_mismatch`（镜像里的 MR 引用与任务提交不一致）、`prepare_run_dir`（运行目录）和 `prepare_worktree`（创建检出）；超时与取消仍记为 `timeout`、`canceled`。若失败发生时该次评审已被取消（例如 MR 打开后很快合并）或已被新代次、新提交取代，服务端改记信息级 `review run no longer current`（字段 `reason` 为 `cancelled`、`superseded` 或 `merge_request_closed`，另有 `stage`、`error_class`），不告警，也不覆盖后继代次的状态。
+
 `error_class=repo_skill_excluded_by_mr` 是仓库 Skill 专用类别：该 MR 把已授权仓库 Skill 的文件移入或移出 ignore 路径（包括 rename 两侧），评审无法使用这些 Skill，不会重试；重新授权同一目标 commit 不能解决。处置：调整 MR，使已授权 Skill 的文件不再经过 ignore 路径；或由管理员调整该分支的仓库 Skill 授权，之后重新触发评审。失败提示包含 `reauthorize repository skills` 的快照变化失败则相反，通常由项目 ignore 策略变化或授权快照 hash 缺失/不符引起，按提示重新授权即可。
 
 ## 11. 并发压测

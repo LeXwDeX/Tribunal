@@ -390,6 +390,9 @@ type fakeGitOps struct {
 	dirHeads    map[string]string
 	addCalls    int
 	removeCalls int
+	// onFetch runs inside Fetch so a test can change the world while a run
+	// is preparing its checkout.
+	onFetch func() error
 }
 
 func newFakeGitOps(head string) *fakeGitOps {
@@ -397,7 +400,15 @@ func newFakeGitOps(head string) *fakeGitOps {
 }
 
 func (f *fakeGitOps) EnsureMirror(context.Context, string, string, repo.Auth) error { return nil }
-func (f *fakeGitOps) Fetch(context.Context, string, repo.Auth, ...string) error     { return nil }
+func (f *fakeGitOps) Fetch(context.Context, string, repo.Auth, ...string) error {
+	f.mu.Lock()
+	hook := f.onFetch
+	f.mu.Unlock()
+	if hook != nil {
+		return hook()
+	}
+	return nil
+}
 
 func (f *fakeGitOps) Resolve(_ context.Context, dir, _ string) (string, error) {
 	f.mu.Lock()

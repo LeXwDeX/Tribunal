@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LeXwDeX/tribunal/internal/errclass"
 	"github.com/LeXwDeX/tribunal/internal/gitlab"
 	"github.com/LeXwDeX/tribunal/internal/repo"
 	"github.com/LeXwDeX/tribunal/internal/review"
@@ -75,6 +76,27 @@ func (s *ReviewService) incrementalRange(ctx context.Context, projectID int64, p
 	}
 }
 
+// prepareError carries a fixed class for a failed preparation step so a
+// failure log can say which step broke instead of a bare "internal". The class
+// is a code, never error text; the wrapped error keeps its identity for Is/As.
+type prepareError struct {
+	code string
+	err  error
+}
+
+func (e *prepareError) Error() string     { return e.err.Error() }
+func (e *prepareError) Unwrap() error     { return e.err }
+func (e *prepareError) ErrorCode() string { return e.code }
+
+// classifyPrepareError names the failed step. An error that already has a
+// class (timeout, canceled, a coded application error) keeps it.
+func classifyPrepareError(code string, err error) error {
+	if err == nil || errclass.Of(err) != errclass.Internal {
+		return err
+	}
+	return &prepareError{code: code, err: err}
+}
+
 // prepareRun fetches the MR head and creates a detached worktree keyed by the
 // retried job ID. The caller holds the workspace read lock through cleanup.
 func (s *ReviewService) prepareRun(ctx context.Context, project *store.Project, token string, mrIID int64, runID, head string) (string, func(), error) {
@@ -82,42 +104,42 @@ func (s *ReviewService) prepareRun(ctx context.Context, project *store.Project, 
 	if ws == nil {
 		return "", nil, PermanentJob(fmt.Errorf("workspace is unavailable"))
 	}
-	fail := func(err error) (string, func(), error) {
-		return "", nil, err
+	fail := func(code string, err error) (string, func(), error) {
+		return "", nil, classifyPrepareError(code, err)
 	}
 	remote, current, err := currentProjectInfo(ctx, s.gitlab, project, token)
 	if err != nil {
-		return fail(err)
+		return fail("prepare_project", err)
 	}
 	// The lookup above reports the live default branch (#604).
 	s.syncProjectDefaultBranch(ctx, project, current)
 	if err := ws.EnsureRoot(); err != nil {
-		return fail(err)
+		return fail("prepare_run_dir", err)
 	}
 	auth := repo.Auth{Token: token}
 	ref := fmt.Sprintf("refs/merge-requests/%d/head", mrIID)
 	refspec := fmt.Sprintf("+%s:%s", ref, ref)
 	resolved, err := fetchProjectRef(ctx, ws, s.git, remote, auth, refspec, ref)
 	if err != nil {
-		return fail(err)
+		return fail("prepare_fetch", err)
 	}
 	if !strings.EqualFold(resolved, head) {
 		// The mirror may lag behind the API; retry and re-check the generation.
-		return fail(fmt.Errorf("app: merge request ref does not match the job head"))
+		return fail("prepare_head_mismatch", fmt.Errorf("app: merge request ref does not match the job head"))
 	}
 
 	runsDir := filepath.Join(ws.Root, "runs")
 	if err := os.MkdirAll(runsDir, 0o700); err != nil {
-		return fail(fmt.Errorf("app: create run directory: %w", err))
+		return fail("prepare_run_dir", fmt.Errorf("app: create run directory: %w", err))
 	}
 	if info, err := os.Lstat(runsDir); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return fail(fmt.Errorf("app: run directory is unsafe"))
+		return fail("prepare_run_dir", fmt.Errorf("app: run directory is unsafe"))
 	}
 	runDir := filepath.Join(runsDir, runID)
 	switch info, err := os.Lstat(runDir); {
 	case err == nil:
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return fail(fmt.Errorf("app: run path is not a directory"))
+			return fail("prepare_run_dir", fmt.Errorf("app: run path is not a directory"))
 		}
 		current, resolveErr := s.git.Resolve(ctx, runDir, "HEAD")
 		if resolveErr == nil && strings.EqualFold(current, head) {
@@ -125,17 +147,17 @@ func (s *ReviewService) prepareRun(ctx context.Context, project *store.Project, 
 		}
 		// A missing or interrupted worktree is rebuilt from the mirror.
 		if err := removeRunDir(runDir); err != nil {
-			return fail(err)
+			return fail("prepare_run_dir", err)
 		}
 		if err := s.git.AddWorktree(ctx, ws.MirrorDir(), runDir, head); err != nil {
-			return fail(err)
+			return fail("prepare_worktree", err)
 		}
 	case errors.Is(err, os.ErrNotExist):
 		if err := s.git.AddWorktree(ctx, ws.MirrorDir(), runDir, head); err != nil {
-			return fail(err)
+			return fail("prepare_worktree", err)
 		}
 	default:
-		return fail(err)
+		return fail("prepare_run_dir", err)
 	}
 
 	cleanup := func() {
