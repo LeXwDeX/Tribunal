@@ -120,7 +120,9 @@ func mergeUnresolved(values ...[]UnresolvedSignal) []UnresolvedSignal {
 
 // proposalUnresolved derives signals that the proposal's findings cannot
 // explain. A BLOCKING verdict with findings is explained by those findings and
-// is therefore resolved later by gate, adjudication, and synthesis.
+// is therefore resolved later by gate, adjudication, and synthesis. Only
+// evidence_gaps block; an insufficient status explained solely by
+// unverifiable_gaps is disclosed as a warning instead (#670).
 func proposalUnresolved(p Proposal) []UnresolvedSignal {
 	var out []UnresolvedSignal
 	if p.EvidenceStatus == "insufficient" {
@@ -130,7 +132,7 @@ func proposalUnresolved(p Proposal) []UnresolvedSignal {
 				gaps = append(gaps, oneLine(gap, maxUnresolvedMessage))
 			}
 		}
-		if len(gaps) == 0 {
+		if len(gaps) == 0 && len(unverifiableWarnings(p)) == 0 {
 			out = append(out, UnresolvedSignal{
 				Node: p.Node, Kind: UnresolvedEvidence, Message: "evidence is insufficient",
 			})
@@ -143,6 +145,23 @@ func proposalUnresolved(p Proposal) []UnresolvedSignal {
 		out = append(out, UnresolvedSignal{
 			Node: p.Node, Kind: UnresolvedBlocking, Message: "review channel reported BLOCKING with no findings",
 		})
+	}
+	return out
+}
+
+// unverifiableGapLabel marks a gap the review sandbox structurally cannot
+// verify. The warning keeps the "<node>: " prefix of the other node warnings.
+const unverifiableGapLabel = "评审沙箱无法验证："
+
+// unverifiableWarnings renders the proposal's unverifiable gaps as warnings,
+// whatever the evidence status. They never become unresolved signals.
+func unverifiableWarnings(p Proposal) []string {
+	var out []string
+	for _, gap := range p.UnverifiableGaps {
+		if strings.TrimSpace(gap) == "" {
+			continue
+		}
+		out = appendUnique(out, oneLine(p.Node, maxUnresolvedNode)+": "+unverifiableGapLabel+oneLine(gap, maxUnresolvedMessage))
 	}
 	return out
 }

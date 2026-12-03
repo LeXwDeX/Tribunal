@@ -66,7 +66,8 @@ Spec brief: report (a) requirements the spec asked for that are missing or parti
 
 - Submit exactly one result through `submit_result`, using the output contract your block prompt names (`CodeReviewOut` or `ReviewOut`).
 - A breach of a documented standard may take any severity its impact justifies. A baseline smell is at most `P2`, is titled as a possibility ("possible Feature Envy"), and never on its own makes a `review.standards` verdict `BLOCKING`.
-- Missing standards files, a missing spec or missing hunks go to `evidence_gaps` when your contract has that field; otherwise mention them in `summary`.
+- Read everything your tools can reach in the workspace before declaring a gap: read omitted files and hunks with `read_diff`. Missing standards files, a missing spec or hunks still unread after that go to `evidence_gaps` when your contract has that field (it blocks the verdict); otherwise mention them in `summary`.
+- What the review sandbox structurally cannot verify, because it needs executing code (builds, tests, CI simulations) or reaching external systems or other environments, goes to `unverifiable_gaps` when your contract has that field; it is shown as a warning only. Omit it or give `[]` when there is none; never `null`.
 - Do not merge or rerank findings across axes. In `summary`, give the finding count per axis and the worst issue within each axis; do not pick a single winner across axes.
 
 ## Why two axes

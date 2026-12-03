@@ -142,7 +142,9 @@ type Proposal struct {
 	Verdict        string
 	EvidenceStatus string
 	EvidenceGaps   []string
-	Findings       []FindingOut
+	// UnverifiableGaps are warnings only; they never become unresolved.
+	UnverifiableGaps []string
+	Findings         []FindingOut
 }
 
 // DroppedFinding is a review.gate rebuttal. The finding is recorded but not
@@ -210,8 +212,9 @@ func ProposalFromReview(node, kind, provider, model string, attempt int, out Rev
 	return Proposal{
 		Node: node, Kind: kind, Provider: provider, Model: model, Attempt: attempt,
 		Verdict: out.Verdict, EvidenceStatus: out.EvidenceStatus,
-		EvidenceGaps: append([]string(nil), out.EvidenceGaps...),
-		Findings:     out.Findings,
+		EvidenceGaps:     append([]string(nil), out.EvidenceGaps...),
+		UnverifiableGaps: append([]string(nil), out.UnverifiableGaps...),
+		Findings:         out.Findings,
 	}
 }
 

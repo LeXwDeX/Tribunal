@@ -1,4 +1,4 @@
-<!-- v1 -->
+<!-- v2 -->
 # Review intent channel
 
 Compare the change with the merge request title, description, linked issues,
@@ -7,5 +7,10 @@ implemented, whether important boundaries were missed, and whether the change
 contradicts an explicit requirement.
 
 Do not review the implementation for general style; that is the standards
-channel. Report intent gaps with concrete evidence. Missing evidence belongs in
-`evidence_gaps`. Return `ReviewOut` through `submit_result`.
+channel. Report intent gaps with concrete evidence. Read everything the tools
+can reach in the workspace, including omitted files and hunks through
+`read_diff`, before declaring a gap; what is still unread belongs in
+`evidence_gaps` and blocks the verdict. What only executing code or reaching
+external systems or other environments could confirm belongs in
+`unverifiable_gaps`, shown as a warning only; omit it or give `[]` when there
+is none, never `null`. Return `ReviewOut` through `submit_result`.

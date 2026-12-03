@@ -285,11 +285,12 @@ type CodeReviewOut struct {
 
 // review（rv.<pkg>）
 type ReviewOut struct {
-	Verdict        string       `json:"verdict"`         // PASS | BLOCKING
-	EvidenceStatus string       `json:"evidence_status"` // sufficient | insufficient
-	Findings       []FindingOut `json:"findings"`
-	EvidenceGaps   []string     `json:"evidence_gaps"`
-	Summary        string       `json:"summary"`
+	Verdict          string       `json:"verdict"`         // PASS | BLOCKING
+	EvidenceStatus   string       `json:"evidence_status"` // sufficient | insufficient
+	Findings         []FindingOut `json:"findings"`
+	EvidenceGaps     []string     `json:"evidence_gaps"`               // 未读完的缺口，阻断
+	UnverifiableGaps []string     `json:"unverifiable_gaps,omitempty"` // 评审沙箱无法验证的缺口，只告警
+	Summary          string       `json:"summary"`
 }
 
 // reasoner
@@ -383,7 +384,8 @@ type Module struct {
 | code-review / review / validate | P0 / P1 / P2 / info | 原样 |
 | reasoner | critical / notable / informational | P1 / P2 / info |
 | review | `BLOCKING` 且没有 finding | 一个 `review_blocking` 未解决信号 |
-| review | `evidence_status=insufficient` | 一个 `evidence_gap` 未解决信号（只缺少或未跑完 pipeline 本身不算证据不足） |
+| review | `evidence_status=insufficient` | `evidence_gaps` 每条一个 `evidence_gap` 未解决信号；两类缺口都为空时一个通用 `evidence_gap` 信号；只有 `unverifiable_gaps` 时不产生未解决信号（只缺少或未跑完 pipeline 本身不算证据不足） |
+| review | `unverifiable_gaps` 非空（不论 `evidence_status`） | 每条一个报告告警「`<节点>: 评审沙箱无法验证：<缺口>`」，去重；**不是**未解决信号，结论可以是 `PASS`，结论为 `BLOCKING` 或 `INCOMPLETE` 时同样列出 |
 | validate | `FAIL`，且增量过滤之后该节点没有仍在评审范围内的 P0/P1/P2 finding | 一个 `review_blocking` 未解决信号，结论为 `INCOMPLETE`，不会是 `PASS`。该检查在 `gather` 中于增量过滤之后执行；后来被 `verify.N` 反证的 P1 仍算作代码证据，对应的 `FAIL` 视为已有解释 |
 | validate | `FAIL`，且仍在评审范围内的 finding 最高只有 P2 | 不产生未解决信号，追加告警「验证通道判定失败，但对应问题均为 P2 级，不阻断评审结论」；P2 照常发布，结论不因此变为 `INCOMPLETE`（#676）。有 P0/P1 时由该 finding 自己阻断，不加这条告警 |
 | validate | `BLOCKED` | 报告告警「验证通道 BLOCKED：<原因>」；**不是**未解决信号，没有 CI 的项目可以 `PASS` |
