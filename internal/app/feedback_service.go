@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/LeXwDeX/tribunal/internal/errclass"
@@ -54,6 +55,41 @@ type FeedbackService struct {
 	workspace *workspace.Manager
 	logger    *slog.Logger
 	now       func() time.Time
+
+	// goneMu guards gone: merge requests GitLab reported as missing and when,
+	// so a permanently absent target is warned about once and then skipped for
+	// the rest of the scan window instead of on every pass (#678). The set is
+	// process-local; a restart looks each such merge request up once more.
+	goneMu sync.Mutex
+	gone   map[mrKey]time.Time
+}
+
+type mrKey struct{ projectID, mrIID int64 }
+
+// mergeRequestGone reports whether the merge request was already found missing
+// upstream within the scan window. The window matches feedbackWindow, after
+// which its workflows leave the scan anyway.
+func (s *FeedbackService) mergeRequestGone(projectID, mrIID int64) bool {
+	s.goneMu.Lock()
+	defer s.goneMu.Unlock()
+	at, ok := s.gone[mrKey{projectID, mrIID}]
+	if !ok {
+		return false
+	}
+	if s.now().UTC().Sub(at) >= feedbackWindow {
+		delete(s.gone, mrKey{projectID, mrIID})
+		return false
+	}
+	return true
+}
+
+func (s *FeedbackService) markMergeRequestGone(projectID, mrIID int64) {
+	s.goneMu.Lock()
+	defer s.goneMu.Unlock()
+	if s.gone == nil {
+		s.gone = make(map[mrKey]time.Time)
+	}
+	s.gone[mrKey{projectID, mrIID}] = s.now().UTC()
 }
 
 // FeedbackServiceConfig configures FeedbackService.
@@ -214,8 +250,14 @@ func (s *FeedbackService) collectWorkflow(ctx context.Context, workflow store.Wo
 	if project == nil {
 		return ""
 	}
+	if s.mergeRequestGone(project.ID, mrIID) {
+		return ""
+	}
 	mr, err := s.gitlab.GetMergeRequest(ctx, token, project.ID, mrIID)
 	if err != nil {
+		if gitlab.IsNotFound(err) {
+			s.markMergeRequestGone(project.ID, mrIID)
+		}
 		return s.noteFailure(feedbackErrorClass(err), "project_id", workflow.ProjectID,
 			"mr_iid", mrIID, "workflow_id", workflow.ID)
 	}
