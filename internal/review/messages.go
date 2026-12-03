@@ -139,7 +139,8 @@ var exactDiagnostics = map[string]string{
 	"review channel reported BLOCKING with no findings":                                               "评审通道判定阻断，但未给出具体问题。",
 	"review gate reported BLOCKING with no accepted findings":                                         "复核通道判定阻断，但未接受任何具体问题。",
 	"finding path may refer to multiple or omitted changed files; file attribution is unproven":       "部分问题无法确定对应文件，文件归属未被证实。",
-	"validate lane reported FAIL without a P0/P1 finding in the review scope":                         "验证通道判定失败，但评审范围内没有能解释该结论的 P0/P1 问题。",
+	"validate lane reported FAIL without a P0/P1 finding in the review scope":                         "验证通道判定失败，但评审范围内没有能解释该结论的 P0/P1 问题。", // pre-#676 records
+	"validate lane reported FAIL without a P0/P1/P2 finding in the review scope":                      "验证通道判定失败，但评审范围内没有能解释该结论的 P0/P1/P2 问题。",
 	"ignore policy unavailable; rerun review":                                                         "忽略规则不可用，需要重新运行评审。",
 	"workspace material identity unavailable; rerun review":                                           "工作区材料身份不可用，需要重新运行评审。",
 	"repository skill provenance unavailable or unsupported; rerun review":                            "仓库 Skill 来源不可用或不受支持，需要重新运行评审。",

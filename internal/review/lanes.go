@@ -497,11 +497,16 @@ func validateWarnings(out ValidateOut) []string {
 }
 
 // validateFailSignals runs after incremental filtering. A FAIL validation
-// must be explained by a P0 or P1 finding of that node that is still in
+// must be explained by a P0, P1 or P2 finding of that node that is still in
 // scope; otherwise the review-level FAIL would vanish and the verdict could
-// pass. A finding refuted later by verify.N is code evidence against the FAIL.
-func validateFailSignals(wf dag.WorkflowView, proposals []Proposal, scope map[string]struct{}, dossier *Dossier) []UnresolvedSignal {
+// pass. A P0/P1 finding blocks through the finding itself. When the in-scope
+// findings are all P2, the failing check is an edge case that is published as
+// that finding, so the review is finished and only a warning discloses the
+// failed check (#676). A finding refuted later by verify.N is code evidence
+// against the FAIL.
+func validateFailSignals(wf dag.WorkflowView, proposals []Proposal, scope map[string]struct{}, dossier *Dossier) ([]UnresolvedSignal, []string) {
 	var signals []UnresolvedSignal
+	var warnings []string
 	for _, id := range wf.Order {
 		node, ok := wf.Nodes[id]
 		if !ok || node.Spec.Kind != KindValidate || node.Status != dag.NodeCompleted {
@@ -511,27 +516,45 @@ func validateFailSignals(wf dag.WorkflowView, proposals []Proposal, scope map[st
 		if err != nil || out.Status != "FAIL" {
 			continue
 		}
-		explained := false
+		blocking, edge := false, false
 		for _, proposal := range proposals {
 			if proposal.Node != node.ID {
 				continue
 			}
 			for _, finding := range proposal.Findings {
-				blocking := finding.Severity == SeverityP0 || finding.Severity == SeverityP1
-				if blocking && findingInScope(finding.Path, Side(finding.Side), scope, dossier) {
-					explained = true
+				if !findingInScope(finding.Path, Side(finding.Side), scope, dossier) {
+					continue
+				}
+				switch finding.Severity {
+				case SeverityP0, SeverityP1:
+					blocking = true
+				case SeverityP2:
+					edge = true
 				}
 			}
 		}
-		if !explained {
+		switch {
+		case blocking:
+		case edge:
+			warnings = appendUnique(warnings, validateFailEdgeWarning)
+		default:
 			signals = append(signals, UnresolvedSignal{
 				Node: node.ID, Kind: UnresolvedBlocking,
-				Message: "validate lane reported FAIL without a P0/P1 finding in the review scope",
+				Message: validateFailUnexplained,
 			})
 		}
 	}
-	return signals
+	return signals, warnings
 }
+
+// validateFailEdgeWarning discloses a FAIL validation explained only by P2
+// findings. It is a warning, not an unresolved signal.
+const validateFailEdgeWarning = "验证通道判定失败，但对应问题均为 P2 级，不阻断评审结论。"
+
+// validateFailUnexplained is the unresolved message for a FAIL validation
+// with no in-scope P0/P1/P2 finding. The pre-#676 wording stays translated in
+// messages.go for stored records.
+const validateFailUnexplained = "validate lane reported FAIL without a P0/P1/P2 finding in the review scope"
 
 // laneKinds are the lanes whose absence makes a lanes-flow review incomplete.
 func isLaneKind(kind string) bool {
