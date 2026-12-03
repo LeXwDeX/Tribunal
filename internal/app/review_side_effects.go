@@ -247,7 +247,7 @@ func (s *ReviewService) RunStatusJob(ctx context.Context, job *jobs.Job) error {
 			return err
 		}
 		s.noteSideEffectFailure(ctx, row.ProjectID, row.MRIID, row.Generation, err)
-		return s.settleStatusVisit(ctx, row, selfHeal, 0, "", reviewSideEffectReason(err))
+		return s.settleStatusFailure(ctx, row, selfHeal, err)
 	}
 	return s.settleStatusWrite(ctx, ws, row, project.ID, token, noteID, hash, legacy, "", selfHeal)
 }
@@ -369,7 +369,7 @@ func (s *ReviewService) writeTerminalStatusVisit(ctx context.Context, ws *worksp
 			return err
 		}
 		s.noteSideEffectFailure(ctx, row.ProjectID, row.MRIID, row.Generation, err)
-		return s.settleStatusVisit(ctx, row, selfHeal, 0, "", reviewSideEffectReason(err))
+		return s.settleStatusFailure(ctx, row, selfHeal, err)
 	}
 	return s.settleStatusWrite(ctx, ws, row, projectID, token, noteID, hash, legacy, reason, selfHeal)
 }
@@ -399,7 +399,7 @@ func (s *ReviewService) settleStatusWrite(ctx context.Context, ws *workspace.Wor
 		// A permanent delete failure keeps the legacy note and settles the
 		// receipt path with the bounded reason; note_id is already recorded.
 		s.noteSideEffectFailure(ctx, row.ProjectID, row.MRIID, row.Generation, err)
-		return s.settleStatusVisit(ctx, row, selfHeal, 0, "", reviewSideEffectReason(err))
+		return s.settleStatusFailure(ctx, row, selfHeal, err)
 	}
 	if selfHeal {
 		return nil
@@ -425,6 +425,23 @@ func (s *ReviewService) settleStatusVisit(ctx context.Context, row *store.Review
 		return s.markStatusVerified(ctx, row, noteID, bodyHash, reason)
 	}
 	return s.markStatusApplied(ctx, row, noteID, bodyHash, reason)
+}
+
+// settleStatusFailure records a terminal upstream failure of one status visit.
+// A self-heal visit normally only advances the verification clock, so the next
+// attempt happens after the interval. A missing target (404) never recovers on
+// its own, so the row is settled with the bounded reason instead: it leaves the
+// self-heal set and warns once. A new desired version reopens it (#678).
+func (s *ReviewService) settleStatusFailure(ctx context.Context, row *store.ReviewStatus, selfHeal bool, err error) error {
+	reason := reviewSideEffectReason(err)
+	if selfHeal && gitlab.IsNotFound(err) {
+		if s.logger != nil {
+			s.logger.Warn("review status self-heal target not found", "project_id", row.ProjectID,
+				"mr_iid", row.MRIID, "generation", row.Generation, "error_class", "not_found")
+		}
+		return s.markStatusApplied(ctx, row, 0, "", reason)
+	}
+	return s.settleStatusVisit(ctx, row, selfHeal, 0, "", reason)
 }
 
 func (s *ReviewService) markStatusVerified(ctx context.Context, row *store.ReviewStatus, noteID int64, bodyHash, reason string) error {
