@@ -411,10 +411,10 @@ func (p *Publisher) publish(ctx context.Context, workflowID string) error {
 		return err
 	}
 	if version == nil || !strings.EqualFold(version.HeadSHA, loaded.dossier.DiffVersion.HeadSHA) {
-		return p.stale(ctx, workflowID, "merge request head changed")
+		return p.staleSuperseded(ctx, workflowID, "merge request head changed")
 	}
 	if loaded.dossier.DiffVersion.BaseSHA != "" && !strings.EqualFold(version.BaseSHA, loaded.dossier.DiffVersion.BaseSHA) {
-		return p.stale(ctx, workflowID, "merge request base changed")
+		return p.staleSuperseded(ctx, workflowID, "merge request base changed")
 	}
 	index := dossierDiffIndex(*version, loaded.dossier)
 
@@ -697,10 +697,10 @@ func (p *Publisher) publishFailure(ctx context.Context, workflowID, reason strin
 		return err
 	}
 	if version == nil || !strings.EqualFold(version.HeadSHA, loaded.dossier.DiffVersion.HeadSHA) {
-		return p.stale(ctx, workflowID, "merge request head changed")
+		return p.staleSuperseded(ctx, workflowID, "merge request head changed")
 	}
 	if loaded.dossier.DiffVersion.BaseSHA != "" && !strings.EqualFold(version.BaseSHA, loaded.dossier.DiffVersion.BaseSHA) {
-		return p.stale(ctx, workflowID, "merge request base changed")
+		return p.staleSuperseded(ctx, workflowID, "merge request base changed")
 	}
 	if cfg.Settings.CommitStatus {
 		if err := p.publishCommitStatus(ctx, loaded, "failed", statusDescription(review.VerdictIncomplete, nil), recheck); err != nil {
@@ -929,18 +929,18 @@ func (p *Publisher) controlMatches(ctx context.Context, loaded *loadedReview) (*
 	control, err := p.store.GetReviewControl(ctx, loaded.project.ID, loaded.mrIID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, p.stale(ctx, loaded.workflow.ID, "review control is missing")
+			return nil, p.staleSuperseded(ctx, loaded.workflow.ID, "review control is missing")
 		}
 		return nil, err
 	}
 	if control.Cancelled || control.Generation != loaded.record.Generation {
-		return nil, p.stale(ctx, loaded.workflow.ID, "review generation changed")
+		return nil, p.staleSuperseded(ctx, loaded.workflow.ID, "review generation changed")
 	}
 	if control.HeadSHA != "" && !strings.EqualFold(control.HeadSHA, loaded.dossier.DiffVersion.HeadSHA) {
-		return nil, p.stale(ctx, loaded.workflow.ID, "review head changed")
+		return nil, p.staleSuperseded(ctx, loaded.workflow.ID, "review head changed")
 	}
 	if loaded.workflow.HeadSHA != "" && !strings.EqualFold(loaded.workflow.HeadSHA, loaded.dossier.DiffVersion.HeadSHA) {
-		return nil, p.stale(ctx, loaded.workflow.ID, "workflow head changed")
+		return nil, p.staleSuperseded(ctx, loaded.workflow.ID, "workflow head changed")
 	}
 	return control, nil
 }
@@ -954,13 +954,13 @@ func (p *Publisher) freshConfig(ctx context.Context, loaded *loadedReview) (effe
 		return effectiveReviewConfig{}, err
 	}
 	if mr == nil || !isOpenState(mr.State) {
-		return effectiveReviewConfig{}, p.stale(ctx, loaded.workflow.ID, "merge request is not open")
+		return effectiveReviewConfig{}, p.staleSuperseded(ctx, loaded.workflow.ID, "merge request is not open")
 	}
 	if !strings.EqualFold(mr.SHA, loaded.dossier.DiffVersion.HeadSHA) {
-		return effectiveReviewConfig{}, p.stale(ctx, loaded.workflow.ID, "merge request head changed")
+		return effectiveReviewConfig{}, p.staleSuperseded(ctx, loaded.workflow.ID, "merge request head changed")
 	}
 	if loaded.dossier.MR.TargetBranch != "" && mr.TargetBranch != loaded.dossier.MR.TargetBranch {
-		return effectiveReviewConfig{}, p.stale(ctx, loaded.workflow.ID, "target branch changed")
+		return effectiveReviewConfig{}, p.staleSuperseded(ctx, loaded.workflow.ID, "target branch changed")
 	}
 	configDoc, err := p.rawDoc(ctx, loaded.token, loaded.project.ID, ".gitlab-review.yml", mr.TargetBranch)
 	if err != nil {
@@ -1044,6 +1044,40 @@ func (p *Publisher) preserveUnknown(ctx context.Context, workflowID string, caus
 	return cause
 }
 
+// staleSuperseded skips a publication because the merge request or the review
+// control moved on after the review finished (new head, base or target branch,
+// closed merge request, newer generation). The review itself is intact, so a
+// completed workflow keeps the verdict of its synthesize node before it is
+// marked skipped (#680). Reasons that question the result itself (policy,
+// provenance, configuration, prompt, ignored findings) use stale and record no
+// verdict. A synthesis that cannot be read leaves the verdict empty, as before.
+func (p *Publisher) staleSuperseded(ctx context.Context, workflowID, reason string) error {
+	if err := p.recordSupersededVerdict(ctx, workflowID); err != nil {
+		return err
+	}
+	return p.stale(ctx, workflowID, reason)
+}
+
+func (p *Publisher) recordSupersededVerdict(ctx context.Context, workflowID string) error {
+	workflow, err := p.store.GetWorkflow(ctx, workflowID)
+	if err != nil {
+		return err
+	}
+	if workflow == nil || workflow.Verdict != "" || workflow.Status != string(dag.WorkflowCompleted) {
+		return nil
+	}
+	snapshot, err := p.engine.Snapshot(ctx, workflowID)
+	if err == nil {
+		var result review.SynthesisResult
+		if result, err = synthesisResult(snapshot); err == nil {
+			return p.store.SetWorkflowVerdict(ctx, workflowID, result.Verdict)
+		}
+	}
+	p.logger.Warn("stale review verdict unavailable",
+		"workflow_id", workflowID, "error_class", errclass.Of(err))
+	return nil
+}
+
 func (p *Publisher) stale(ctx context.Context, workflowID, reason string) error {
 	if err := p.preserveUnknown(ctx, workflowID, nil); err != nil {
 		return err
@@ -1062,7 +1096,7 @@ func (p *Publisher) summarySuperseded(ctx context.Context, workflowID string) er
 	if workflowID == "" {
 		return PermanentJob(fmt.Errorf("%w: review generation changed", ErrStalePublication))
 	}
-	return p.stale(ctx, workflowID, "review generation changed")
+	return p.staleSuperseded(ctx, workflowID, "review generation changed")
 }
 
 // upsertSummary finds or creates the summary note. The marker scan recovers a
