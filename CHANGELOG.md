@@ -12,6 +12,7 @@
 
 - **永久 `404` 的目标不再每轮重复访问并告警**（[#678](https://github.com/LeXwDeX/Tribunal/issues/678)）：状态自愈访问 GitLab 得到 `404`（合并请求或项目已不存在）时，状态行按终态错误行落定、退出自愈扫描，只记一条 `review status self-heal target not found`；此前每个 24 小时周期都会重新访问并告警。反馈收集对 `404` 的合并请求在进程内记住 14 天（与扫描窗口相同），之后各轮跳过，不再对该 MR 的每个历史评审逐轮重复 `feedback collection failed`。限流、超时、5xx 等可重试错误行为不变；不新增迁移与配置项，新一轮评审写入新的期望版本时状态行照常恢复。
 - **validate 通道 `FAIL` 只对应 P2 finding 时不再使评审变为 `INCOMPLETE`**（[#676](https://github.com/LeXwDeX/Tribunal/issues/676)）：此前 `FAIL` 必须由一条范围内的 P0/P1 finding 解释，否则整条评审被判「未完成」，但契约要求有检查失败就必须写 `FAIL`，提示词又允许把边界问题报成 P2，模型的合法输出会被误判。现在范围内的 P0/P1/P2 finding 都能解释 `FAIL`；只有 P2 时不产生未解决信号，改为在评审提示里披露「验证通道判定失败，但对应问题均为 P2 级，不阻断评审结论」，P2 照常发布。没有任何 finding、finding 在增量范围外或只有 `info` 级别时仍判 `INCOMPLETE`。不改提示词、契约和数据库，可只替换镜像升级与回退；历史记录里旧文案的中文翻译保留。
+- **MR 打开后立刻合并时，评审运行不再以 `internal` 告警失败**（[#679](https://github.com/LeXwDeX/Tribunal/issues/679)）：此前 MR 打开后很快被合并，关闭事件产生的取消已被受理，但该代次的运行仍在准备阶段（`stage=prepare`）失败，日志记成 WARN `review run failed permanently` 或 `review run exhausted its retry budget`，`error_class` 只有 `internal`，把正常的「MR 已合并」误报成内部错误。现在运行失败时若控制记录已取消、已被新代次或新提交取代（准备阶段），或失败本身就是被取代、MR 已关闭，改记信息级 `review run no longer current`（带 `reason`、`stage`、`error_class`），不再告警，状态只在该代次仍归属本运行时按已取消或已过期结算，不覆盖后继代次。代次仍有效时失败行为不变，仍是 WARN 并按失败结算；准备阶段的失败类别细分为 `prepare_project`、`prepare_fetch`、`prepare_head_mismatch`、`prepare_run_dir`、`prepare_worktree`，不再只有 `internal`。令牌被拒（401/403）的失败不受影响。不改取消流程，不改数据库，可只替换镜像升级与回退。
 
 ## [1.10.2] - 2026-11-30
 

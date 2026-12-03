@@ -657,6 +657,15 @@ func (s *ReviewService) RunReview(ctx context.Context, job *jobs.Job) (err error
 				settleCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), reviewFailureSettleTimeout)
 				defer cancel()
 			}
+			// A prepare failure after a cancel or a newer generation is a
+			// consequence of that change, not a failure of this run (#679).
+			if stage == "prepare" {
+				if reason := s.noLongerCurrentReason(settleCtx, payload, err, true); reason != "" {
+					s.logRunNoLongerCurrent(payload, reason, stage, err)
+					s.settleRunSuperseded(settleCtx, payload, "")
+					return
+				}
+			}
 			s.logger.Warn("review run exhausted its retry budget",
 				"project_id", payload.ProjectID, "mr_iid", payload.MRIID, "generation", payload.Generation,
 				"attempts", job.Attempts, "max_attempts", job.MaxAttempts,
@@ -669,9 +678,25 @@ func (s *ReviewService) RunReview(ctx context.Context, job *jobs.Job) (err error
 		if ctx.Err() != nil {
 			return
 		}
-		s.logger.Warn("review run failed permanently",
-			"project_id", payload.ProjectID, "mr_iid", payload.MRIID, "generation", payload.Generation,
-			"error_class", errclass.Of(err), "stage", stage)
+		// A run that lost its generation (cancelled, merged, superseded) is
+		// settled by whoever took over; it is not an internal failure (#679).
+		reason := ""
+		if !authFailure {
+			reason = s.noLongerCurrentReason(ctx, payload, err, stage == "prepare")
+		}
+		switch {
+		case reason == "":
+			s.logger.Warn("review run failed permanently",
+				"project_id", payload.ProjectID, "mr_iid", payload.MRIID, "generation", payload.Generation,
+				"error_class", errclass.Of(err), "stage", stage)
+		case errors.Is(err, ErrReviewSuperseded) || errors.Is(err, ErrMRClosed):
+			s.logRunNoLongerCurrent(payload, reason, stage, err)
+		default:
+			// The failure is a consequence of a cancel or a newer generation.
+			s.logRunNoLongerCurrent(payload, reason, stage, err)
+			s.settleRunSuperseded(ctx, payload, "")
+			return
+		}
 		state, detail := reviewStatusFailed, reviewExecutionFailedReason
 		switch {
 		case authFailure:
@@ -1267,6 +1292,39 @@ func (s *ReviewService) settleReviewSnapshot(ctx context.Context, payload review
 	default:
 		return nil
 	}
+}
+
+// noLongerCurrentReason says why a failed run no longer owns its merge
+// request, or "" when it still does: the run failed as superseded or closed, or
+// (checkControl) the control was cancelled or moved to another generation or
+// head. Such a run is not a failure to warn about; whoever took over settles
+// the merge request.
+func (s *ReviewService) noLongerCurrentReason(ctx context.Context, payload reviewRunPayload, cause error, checkControl bool) string {
+	switch {
+	case errors.Is(cause, ErrMRClosed):
+		return "merge_request_closed"
+	case errors.Is(cause, ErrReviewSuperseded):
+		return "superseded"
+	case !checkControl:
+		return ""
+	}
+	control, err := s.store.GetReviewControl(ctx, payload.ProjectID, payload.MRIID)
+	if err != nil {
+		return ""
+	}
+	switch {
+	case control.Cancelled:
+		return "cancelled"
+	case control.Generation != payload.Generation || !strings.EqualFold(control.HeadSHA, payload.HeadSHA):
+		return "superseded"
+	}
+	return ""
+}
+
+func (s *ReviewService) logRunNoLongerCurrent(payload reviewRunPayload, reason, stage string, cause error) {
+	s.logger.Info("review run no longer current",
+		"project_id", payload.ProjectID, "mr_iid", payload.MRIID, "generation", payload.Generation,
+		"reason", reason, "stage", stage, "error_class", errclass.Of(cause))
 }
 
 // settleRunSuperseded writes a terminal state only while this generation still
