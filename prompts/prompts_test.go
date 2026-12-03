@@ -118,7 +118,7 @@ func TestPromptFilesContainNoSecrets(t *testing.T) {
 // publications and makes the next trigger review the MR again. Update this
 // value only together with a role version bump or render-version bump. Also
 // note the change.
-const embeddedBundleHash = "44247629772a76a178b2fd85371f81a5e9d16edf11eedba70c77553d9f07de71"
+const embeddedBundleHash = "49225a08cd42e852060a817ded7557f6733d843a1a3857a136f8e09dc78cf35e"
 
 func TestEmbeddedBundleHashIsPinned(t *testing.T) {
 	bundle, err := Load("")
@@ -166,5 +166,25 @@ func TestPlatformRulesSetReportingBarAndCommentStyle(t *testing.T) {
 	synth, _ := bundle.Content(Synthesize)
 	if !strings.Contains(synth, "1 to 3 sentences") {
 		t.Fatal("synthesize summary is not bounded to 1 to 3 sentences")
+	}
+}
+
+// A defect that is visible by reading the code must be reported as a finding,
+// never parked in unverifiable_gaps, which is warning-only (#689).
+func TestReviewPromptsKeepReadableDefectsOutOfUnverifiableGaps(t *testing.T) {
+	bundle, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{Review, ReviewStandards, ReviewIntent} {
+		content, ok := bundle.Content(name)
+		if !ok {
+			t.Fatalf("prompt %s missing", name)
+		}
+		for _, want := range []string{"is never a gap", "division by zero", "name what it depends on"} {
+			if !strings.Contains(content, want) {
+				t.Fatalf("prompt %s missing %q: a defect visible in the code must not be hidden in unverifiable_gaps", name, want)
+			}
+		}
 	}
 }
