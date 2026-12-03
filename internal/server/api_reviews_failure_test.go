@@ -18,6 +18,11 @@ func TestSafeNodeErrorKeepsFixedFailureDetails(t *testing.T) {
 	}{
 		{"", ""},
 		{"node execution failed", "node execution failed"},
+		{"node execution failed: rate_limited", "node execution failed: rate_limited"},
+		{"node execution failed: unsafe_model_response", "node execution failed: unsafe_model_response"},
+		{"node execution failed: Rate Limited", "node failed"},
+		{"node execution failed: rate_limited provider body", "node failed"},
+		{"node execution failed: ", "node failed"},
 		{"submit_result missing after 30 turns", "submit_result missing after 30 turns"},
 		{"submit_result rejected after 2 turns", "submit_result rejected after 2 turns"},
 		{"model context window exceeded", "model context window exceeded"},
@@ -49,6 +54,9 @@ func TestNodeReasonFallbackFromStoredDetail(t *testing.T) {
 		{"failed", "workflow token budget exhausted (1 of 2 tokens)", "budget_exhausted"},
 		{"failed", "queue wait exceeded node timeout", "queue_timeout"},
 		{"failed", "node execution failed", "executor_error"},
+		{"failed", "node execution failed: rate_limited", "rate_limited"},
+		{"failed", "node execution failed: timeout", "timeout"},
+		{"failed", "node execution failed: unsafe_model_response", "unsafe_model_response"},
 		{"skipped", "required dependency did not complete", "required_node_failed"},
 		{"completed", "", ""},
 	} {

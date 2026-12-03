@@ -576,7 +576,10 @@ func (e *Engine) runNode(runCtx context.Context, handle *runHandle, wfID, nodeID
 			reason = "timeout"
 		}
 		reason = errorReason(execErr, reason)
-		message := "node execution failed"
+		// Without a code-owned detail the message names the persisted class
+		// (#681). The class is already validated by errorReason, so it is a
+		// short lowercase code and never raw error text.
+		message := genericFailureMessage + ": " + reason
 		if detail := errorDetail(execErr); detail != "" {
 			message = detail
 		}
@@ -611,6 +614,10 @@ type panicError struct{}
 
 func (panicError) Error() string      { return "executor panic" }
 func (panicError) ErrorClass() string { return "panic" }
+
+// genericFailureMessage is the node error prefix for a failure that has no
+// code-owned detail. Rows written before #681 hold it without a class.
+const genericFailureMessage = "node execution failed"
 
 // ErrorDetailProvider optionally supplies a fixed, code-owned failure detail
 // for the durable node.failed event. The detail is normalized and bounded here;
