@@ -4,16 +4,24 @@
 
 ## [Unreleased]
 
+## [1.10.3] - 2026-12-03
+
+本版是只含修复的补丁版本：不新增数据库迁移（迁移文件仍为 `0001`、`0003`–`0037` 共 36 个），没有配置变更。提示词包哈希变化，升级后对同一合并请求的下一次触发会重新评审；只回退镜像前须先等在途评审结束，见运维手册。
+
 ### 修复
 
+- **评审沙箱无法验证的缺口不再让评审未完成**（[#670](https://github.com/LeXwDeX/Tribunal/issues/670)）：standards / intent 评审通道原来把所有证据缺口都记为阻断，连需要执行 CI 模拟、访问真实上游或其他环境才能确认的内容也会让结论变成「评审未完成」。现在这类缺口单独记录，只在摘要「评审提示」和控制台告警中显示为「评审沙箱无法验证：…」，结论可以是 PASS；结论为 BLOCKING 或评审未完成时同样列出。
 - **评审提示词明确：读代码就能看出的缺陷不属于『沙箱无法验证』**（[#689](https://github.com/LeXwDeX/Tribunal/issues/689)）：#670 之后，真实评审里模型曾把对空切片求平均的除零等读代码即可判断的缺陷写进只警告不阻塞的 `unverifiable_gaps`，该轮结论为 PASS、没有 finding。`review.md`、`review.standards.md`、`review.intent.md` 现在写明：除零、空指针、越界、未校验输入、错误被吞等可以读代码看出的缺陷不是 gap，应按影响作为 P0/P1/P2 finding 报告；每条 gap 要写明它依赖什么。字段、校验和告警渲染不变。三个提示词版本各加一，提示词包哈希随之变化，升级后下一次触发会按新指纹重新评审，不需要迁移。
 - **增量评审丢弃的范围外 P0/P1 现在在评审提示里可见**（[#682](https://github.com/LeXwDeX/Tribunal/issues/682)）：增量评审只复核本次改动的文件，某通道在范围外文件里报的 P0/P1 会被丢弃并使结论为 `INCOMPLETE`（这一保护不变），但此前评论里只剩一句「忽略了范围外的 P1」，看不到是什么问题。现在评审提示（评论与控制台）逐条列出被丢弃的 P0/P1 的级别、路径与行号、标题和一句理由，同一问题只列一次，最多列 5 条，超出写「另有 N 项」；这些发现仍不发布为行内讨论。不改提示词、契约和数据库，可只替换镜像升级与回退。
 - **失败节点的错误列记录失败类别**（[#681](https://github.com/LeXwDeX/Tribunal/issues/681)）：此前没有固定详情的节点失败（限流、临时错误、不安全响应、超时、未分类错误等）在 `workflow_nodes.error` 与 `node.failed` 事件里只写 `node execution failed`，类别只在事件的 `reason`/`error_kind` 里，直接查节点表看不出原因。现在该消息为 `node execution failed: <class>`（如 `node execution failed: rate_limited`），`<class>` 就是已持久化的失败类（`reason`），只含小写字母、数字和下划线、最长 32 字符；类别不合法或未分类时为 `executor_error`。原始错误正文、上游响应和请求体仍不进入事件日志或数据库；带固定详情的失败（`submit_result missing`、预算耗尽、排队超时等）和 `skipped` 节点不变。节点列表/详情接口放行新格式的 `error`/`failure`，没有事件日志的存储也会从中还原 `reason`；控制台已按 `reason` 显示中文说明，无需改动。旧记录（只有 `node execution failed`）仍按原样展示，`reason` 仍回退为 `executor_error`。不改重试与结算，不新增配置项，不需要数据库迁移。
 - **因合并请求已变更而跳过发布的评审也保留结论**（[#680](https://github.com/LeXwDeX/Tribunal/issues/680)）：此前 `workflows.verdict` 只在发布器通过全部新鲜度检查之后才写入，评审完成后、发布前 head、base、目标分支或评审代次已变（或 MR 已关闭）时，工作流为 `completed`、发布状态为 `skipped`，但 `verdict` 为空，列表、筛选和详情看起来没有结论。现在这几类「MR 已前进」的跳过，会先把 synthesize 节点的结论写入 `workflows.verdict` 再标记 `skipped`；发布状态、`publication_error`（如 `stale: merge request head changed`）、GitLab 写入和状态结算都不变，也不写 finding。配置、prompt、忽略策略、工作区证据等质疑结果本身的跳过原因仍不写结论。不改数据库、不回填历史记录；升级前已存在的 `completed` 且结论为空的记录保持原样，控制台和 API 继续按原有方式显示为无结论。
-
 - **永久 `404` 的目标不再每轮重复访问并告警**（[#678](https://github.com/LeXwDeX/Tribunal/issues/678)）：状态自愈访问 GitLab 得到 `404`（合并请求或项目已不存在）时，状态行按终态错误行落定、退出自愈扫描，只记一条 `review status self-heal target not found`；此前每个 24 小时周期都会重新访问并告警。反馈收集对 `404` 的合并请求在进程内记住 14 天（与扫描窗口相同），之后各轮跳过，不再对该 MR 的每个历史评审逐轮重复 `feedback collection failed`。限流、超时、5xx 等可重试错误行为不变；不新增迁移与配置项，新一轮评审写入新的期望版本时状态行照常恢复。
 - **validate 通道 `FAIL` 只对应 P2 finding 时不再使评审变为 `INCOMPLETE`**（[#676](https://github.com/LeXwDeX/Tribunal/issues/676)）：此前 `FAIL` 必须由一条范围内的 P0/P1 finding 解释，否则整条评审被判「未完成」，但契约要求有检查失败就必须写 `FAIL`，提示词又允许把边界问题报成 P2，模型的合法输出会被误判。现在范围内的 P0/P1/P2 finding 都能解释 `FAIL`；只有 P2 时不产生未解决信号，改为在评审提示里披露「验证通道判定失败，但对应问题均为 P2 级，不阻断评审结论」，P2 照常发布。没有任何 finding、finding 在增量范围外或只有 `info` 级别时仍判 `INCOMPLETE`。不改提示词、契约和数据库，可只替换镜像升级与回退；历史记录里旧文案的中文翻译保留。
 - **MR 打开后立刻合并时，评审运行不再以 `internal` 告警失败**（[#679](https://github.com/LeXwDeX/Tribunal/issues/679)）：此前 MR 打开后很快被合并，关闭事件产生的取消已被受理，但该代次的运行仍在准备阶段（`stage=prepare`）失败，日志记成 WARN `review run failed permanently` 或 `review run exhausted its retry budget`，`error_class` 只有 `internal`，把正常的「MR 已合并」误报成内部错误。现在运行失败时若控制记录已取消、已被新代次或新提交取代（准备阶段），或失败本身就是被取代、MR 已关闭，改记信息级 `review run no longer current`（带 `reason`、`stage`、`error_class`），不再告警，状态只在该代次仍归属本运行时按已取消或已过期结算，不覆盖后继代次。代次仍有效时失败行为不变，仍是 WARN 并按失败结算；准备阶段的失败类别细分为 `prepare_project`、`prepare_fetch`、`prepare_head_mismatch`、`prepare_run_dir`、`prepare_worktree`，不再只有 `internal`。令牌被拒（401/403）的失败不受影响。不改取消流程，不改数据库，可只替换镜像升级与回退。
+
+### 变更
+
+- **评审通道输出新增可选字段 `unverifiable_gaps`**（#670）：最多 100 条、每条不超过 2000 字符，可省略或为空数组，不能为 `null`。`evidence_gaps` 保持必填，仍表示工作区内能读到却没读完的缺口并继续阻断；`evidence_status=insufficient` 只带 `unverifiable_gaps` 时不再产生未解决信号。评审提示词（`review`、`review.standards`、`review.intent` 及内置 `code-review` Skill）改为要求先用 `read_diff` 等工具读完再申报缺口，构建、测试类缺口改记到 `unverifiable_gaps`；提示词版本随之提升，提示词包哈希变化会让下一次触发重新评审 MR。没有数据库迁移；只回退镜像前须先等在途评审结束，见运维手册。
 
 ## [1.10.2] - 2026-11-30
 
@@ -26,11 +34,6 @@
   - 含孤立代理项的 provider ID 改用 `u:` 加 UTF-16 码元十六进制编码，不再与别的 ID 共用同一个键；以 `u:` 开头的字面 ID 同样编码；
   - 焦点交接在已读记录被别处更新、写入值已不在缓存里时直接丢弃，不再长期滞留。
 - **预检补时**：去掉补时处理里对 `sleep` 为空时静默放行的判断，补时下限为 0 以外时一定生效；运维文档写明下限是代码常量、只补不截的残余。
-- **评审沙箱无法验证的缺口不再让评审未完成**（[#670](https://github.com/LeXwDeX/Tribunal/issues/670)）：standards / intent 评审通道原来把所有证据缺口都记为阻断，连需要执行 CI 模拟、访问真实上游或其他环境才能确认的内容也会让结论变成「评审未完成」。现在这类缺口单独记录，只在摘要「评审提示」和控制台告警中显示为「评审沙箱无法验证：…」，结论可以是 PASS；结论为 BLOCKING 或评审未完成时同样列出。
-
-### 变更
-
-- **评审通道输出新增可选字段 `unverifiable_gaps`**（#670）：最多 100 条、每条不超过 2000 字符，可省略或为空数组，不能为 `null`。`evidence_gaps` 保持必填，仍表示工作区内能读到却没读完的缺口并继续阻断；`evidence_status=insufficient` 只带 `unverifiable_gaps` 时不再产生未解决信号。评审提示词（`review`、`review.standards`、`review.intent` 及内置 `code-review` Skill）改为要求先用 `read_diff` 等工具读完再申报缺口，构建、测试类缺口改记到 `unverifiable_gaps`；提示词版本随之提升，提示词包哈希变化会让下一次触发重新评审 MR。没有数据库迁移；只回退镜像前须先等在途评审结束，见运维手册。
 
 ### 变更
 
@@ -695,6 +698,8 @@ v1.0.0 之后的第一个版本：产品改名为 Tribunal，修复 1.0 复审�
 
 首个版本（GitHub Pre-release），交付 M0–M6 范围：webhook 与持久化队列、DAG 调度、主 agent 编排、对抗核验与裁决、GitLab 发布、三种 LLM 协议、工作区、MCP 与 Skill、OAuth、项目授权、Web 控制台和统计。详见 [Release v1.0.0](https://github.com/LeXwDeX/Tribunal/releases/tag/v1.0.0)。
 
+[Unreleased]: https://github.com/LeXwDeX/Tribunal/compare/v1.10.3...HEAD
+[1.10.3]: https://github.com/LeXwDeX/Tribunal/compare/v1.10.2...v1.10.3
 [1.10.2]: https://github.com/LeXwDeX/Tribunal/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/LeXwDeX/Tribunal/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/LeXwDeX/Tribunal/compare/v1.9.2...v1.10.0
