@@ -7,6 +7,7 @@
 ### 修复
 
 - **增量评审丢弃的范围外 P0/P1 现在在评审提示里可见**（[#682](https://github.com/LeXwDeX/Tribunal/issues/682)）：增量评审只复核本次改动的文件，某通道在范围外文件里报的 P0/P1 会被丢弃并使结论为 `INCOMPLETE`（这一保护不变），但此前评论里只剩一句「忽略了范围外的 P1」，看不到是什么问题。现在评审提示（评论与控制台）逐条列出被丢弃的 P0/P1 的级别、路径与行号、标题和一句理由，同一问题只列一次，最多列 5 条，超出写「另有 N 项」；这些发现仍不发布为行内讨论。不改提示词、契约和数据库，可只替换镜像升级与回退。
+- **失败节点的错误列记录失败类别**（[#681](https://github.com/LeXwDeX/Tribunal/issues/681)）：此前没有固定详情的节点失败（限流、临时错误、不安全响应、超时、未分类错误等）在 `workflow_nodes.error` 与 `node.failed` 事件里只写 `node execution failed`，类别只在事件的 `reason`/`error_kind` 里，直接查节点表看不出原因。现在该消息为 `node execution failed: <class>`（如 `node execution failed: rate_limited`），`<class>` 就是已持久化的失败类（`reason`），只含小写字母、数字和下划线、最长 32 字符；类别不合法或未分类时为 `executor_error`。原始错误正文、上游响应和请求体仍不进入事件日志或数据库；带固定详情的失败（`submit_result missing`、预算耗尽、排队超时等）和 `skipped` 节点不变。节点列表/详情接口放行新格式的 `error`/`failure`，没有事件日志的存储也会从中还原 `reason`；控制台已按 `reason` 显示中文说明，无需改动。旧记录（只有 `node execution failed`）仍按原样展示，`reason` 仍回退为 `executor_error`。不改重试与结算，不新增配置项，不需要数据库迁移。
 - **validate 通道 `FAIL` 只对应 P2 finding 时不再使评审变为 `INCOMPLETE`**（[#676](https://github.com/LeXwDeX/Tribunal/issues/676)）：此前 `FAIL` 必须由一条范围内的 P0/P1 finding 解释，否则整条评审被判「未完成」，但契约要求有检查失败就必须写 `FAIL`，提示词又允许把边界问题报成 P2，模型的合法输出会被误判。现在范围内的 P0/P1/P2 finding 都能解释 `FAIL`；只有 P2 时不产生未解决信号，改为在评审提示里披露「验证通道判定失败，但对应问题均为 P2 级，不阻断评审结论」，P2 照常发布。没有任何 finding、finding 在增量范围外或只有 `info` 级别时仍判 `INCOMPLETE`。不改提示词、契约和数据库，可只替换镜像升级与回退；历史记录里旧文案的中文翻译保留。
 
 ## [1.10.2] - 2026-11-30

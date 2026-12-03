@@ -2,6 +2,8 @@ package dag
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -69,6 +71,39 @@ func TestNodeFailurePersistsCodeOwnedDetail(t *testing.T) {
 	}
 }
 
+// A failure without a code-owned detail still records its class in the node
+// error (#681), so the stored row says why the node failed. The raw error text
+// never reaches the node or the event log, and a class that is not a plain
+// lowercase code falls back to the engine's generic executor_error.
+func TestNodeFailureErrorCarriesClassWithoutRawText(t *testing.T) {
+	const canary = "synthetic-private-canary"
+	for _, tc := range []struct {
+		name  string
+		err   error
+		class string
+	}{
+		{"rate limited", detailedTestError{class: "rate_limited", text: canary}, "rate_limited"},
+		{"transient", detailedTestError{class: "transient", text: canary}, "transient"},
+		{"unsafe response", detailedTestError{class: "unsafe_model_response", text: canary}, "unsafe_model_response"},
+		{"timeout", fmt.Errorf("%s: %w", canary, context.DeadlineExceeded), "timeout"},
+		{"unclassified", errors.New(canary), "executor_error"},
+		{"invalid class", detailedTestError{class: "Bad Class: " + canary, text: canary}, "executor_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node, payload, raw := runDetailedFailure(t, funcExecutor(func(context.Context, NodeInput) (NodeOutput, error) {
+				return NodeOutput{}, tc.err
+			}))
+			want := "node execution failed: " + tc.class
+			if node.Status != NodeFailed || node.Reason != tc.class || node.Error != want || payload.Error != want {
+				t.Fatalf("node=%+v payload=%+v, want error %q and reason %q", node, payload, want, tc.class)
+			}
+			if strings.Contains(raw, canary) {
+				t.Fatalf("failure events leaked the raw error text: %s", raw)
+			}
+		})
+	}
+}
+
 // Details are code-owned fixed summaries. Anything that could carry a raw
 // upstream body or unbounded data is refused, not truncated.
 func TestNodeFailureRejectsUnsafeDetail(t *testing.T) {
@@ -83,8 +118,9 @@ func TestNodeFailureRejectsUnsafeDetail(t *testing.T) {
 			node, payload, raw := runDetailedFailure(t, funcExecutor(func(context.Context, NodeInput) (NodeOutput, error) {
 				return NodeOutput{}, detailedTestError{class: "no_submit", detail: detail, text: canary}
 			}))
-			if node.Error != "node execution failed" || payload.Error != "node execution failed" {
-				t.Fatalf("node=%+v payload=%+v, want the generic failure message", node, payload)
+			const want = "node execution failed: no_submit"
+			if node.Error != want || payload.Error != want {
+				t.Fatalf("node=%+v payload=%+v, want the generic failure message with its class", node, payload)
 			}
 			if node.Reason != "no_submit" {
 				t.Fatalf("class was dropped: %+v", node)

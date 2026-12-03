@@ -526,6 +526,8 @@ func nodeReason(node store.WorkflowNode, snapshot *dag.WorkflowView) string {
 		// Legacy stores have no projected class. The fixed detail prefixes are
 		// code-owned, so they still identify the failure class.
 		switch {
+		case classedNodeFailureRE.MatchString(node.Error):
+			return classedNodeFailureRE.FindStringSubmatch(node.Error)[1]
 		case strings.HasPrefix(node.Error, "submit_result missing"):
 			return "no_submit"
 		case strings.HasPrefix(node.Error, "submit_result rejected"):
@@ -572,6 +574,11 @@ func reviewLevelDiagnostics(nodes []store.WorkflowNode) (string, []string, []rev
 // they are safe to return; anything else keeps the historical collapse.
 var fixedFailureDetailRE = regexp.MustCompile(`^(submit_result (missing|rejected)( after [0-9]+ turns)?|model context window exceeded|workflow token budget exhausted( \([0-9]+ of [0-9]+ tokens\))?)$`)
 
+// classedNodeFailureRE matches the generic node failure message that carries
+// the failure class (#681). The class is a short lowercase code; rows written
+// earlier hold the message without it.
+var classedNodeFailureRE = regexp.MustCompile(`^node execution failed: ([a-z][a-z0-9_]{0,31})$`)
+
 // safeNodeError keeps the engine's fixed failure messages and collapses
 // anything else, so a legacy row cannot leak an upstream body.
 func safeNodeError(message string) string {
@@ -581,7 +588,7 @@ func safeNodeError(message string) string {
 		"required dependency did not complete":
 		return message
 	}
-	if fixedFailureDetailRE.MatchString(message) {
+	if fixedFailureDetailRE.MatchString(message) || classedNodeFailureRE.MatchString(message) {
 		return message
 	}
 	return "node failed"

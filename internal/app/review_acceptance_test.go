@@ -492,7 +492,7 @@ func TestReviewOptionalVerifyFailureCompletesAsUncertain(t *testing.T) {
 	if verified.Status != dag.NodeFailed {
 		t.Fatalf("verify.1 status = %s, want failed", verified.Status)
 	}
-	if verified.Error != "node execution failed" || verified.Reason != "executor_error" {
+	if verified.Error != "node execution failed: executor_error" || verified.Reason != "executor_error" {
 		t.Fatalf("verify.1 error = %q reason = %q, want safe executor failure", verified.Error, verified.Reason)
 	}
 
