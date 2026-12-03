@@ -458,6 +458,7 @@ func (e *Executor) executeGather(ctx context.Context, in dag.NodeInput) (dag.Nod
 		allowed := make(map[Ref]struct{})
 		removed := false
 		var outOfScope []UnresolvedSignal
+		var severeDropped outOfScopeSevere
 		// Keep each original slice so gate refs and finding IDs retain their indices.
 		for _, proposal := range proposals {
 			matched := false
@@ -470,12 +471,17 @@ func (e *Executor) executeGather(ctx context.Context, in dag.NodeInput) (dag.Nod
 					// A severe finding in a file this incremental review did not
 					// recheck must not vanish. Record it as an evidence gap so the
 					// verdict cannot claim the narrow scope is clean.
-					if (finding.Severity == SeverityP0 || finding.Severity == SeverityP1) && len(outOfScope) < maxOutOfScopeSevereSignals {
-						outOfScope = append(outOfScope, UnresolvedSignal{
-							Node: proposal.Node, Kind: UnresolvedEvidence,
-							Message: fmt.Sprintf("incremental review ignored a %s finding outside the reviewed file set: %s",
-								finding.Severity, oneLine(finding.Path, 200)),
-						})
+					if finding.Severity == SeverityP0 || finding.Severity == SeverityP1 {
+						// The signal says that something was dropped; the warnings
+						// say what, so a reader can judge it (#682).
+						severeDropped.add(finding)
+						if len(outOfScope) < maxOutOfScopeSevereSignals {
+							outOfScope = append(outOfScope, UnresolvedSignal{
+								Node: proposal.Node, Kind: UnresolvedEvidence,
+								Message: fmt.Sprintf("incremental review ignored a %s finding outside the reviewed file set: %s",
+									finding.Severity, oneLine(finding.Path, 200)),
+							})
+						}
 					}
 				}
 			}
@@ -488,6 +494,7 @@ func (e *Executor) executeGather(ctx context.Context, in dag.NodeInput) (dag.Nod
 			warnings = appendUnique(warnings, "incremental review: findings outside the incremental file set were ignored")
 		}
 		signals = append(signals, outOfScope...)
+		warnings = mergeWarnings(warnings, severeDropped.warnings())
 		proposals = filtered
 		filteredDropped := dropped[:0]
 		for _, drop := range dropped {

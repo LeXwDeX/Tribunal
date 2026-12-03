@@ -391,7 +391,7 @@ type Module struct {
 | validate | `BLOCKED` | 报告告警「验证通道 BLOCKED：<原因>」；**不是**未解决信号，没有 CI 的项目可以 `PASS` |
 | validate | 检查结果 `PRE_EXISTING` | 与本次变更无关的既有失败，不产生 finding |
 | 任一路 | 节点失败、被取消或被跳过 | 一个 `evidence_gap` 未解决信号「lane X did not complete」，结论为 `INCOMPLETE`，不会是 `PASS`；已有 P0/P1 时保留 `BLOCKING` 并写入 warning |
-| 增量评审 | 某一路在评审范围外的文件上报 P0/P1 finding | 过滤掉该 finding，同时写入一个 `evidence_gap` 未解决信号（含路径与级别），不能静默丢弃 |
+| 增量评审 | 某一路在评审范围外的文件上报 P0/P1 finding | 过滤掉该 finding，同时写入一个 `evidence_gap` 未解决信号（含路径与级别），不能静默丢弃；另在评审提示里逐条披露被丢弃的 P0/P1（级别、路径与行号、标题、正文首段截断后的一句理由，同一问题只列一次），最多列 5 条，超出写「另有 N 项」。这些发现不发布为行内讨论，不改变 `INCOMPLETE` 结论（#682） |
 | 增量评审 | 无 `path` 的 finding | 无法归因到未改动文件，保留为「无法定位」条目并参与 verdict |
 | verify | `suggested_severity` | 仅供 adjudicate 参考，不直接覆盖 |
 
