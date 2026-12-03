@@ -497,9 +497,11 @@ func (e *Executor) executeGather(ctx context.Context, in dag.NodeInput) (dag.Nod
 		}
 		dropped = filteredDropped
 	}
-	// After incremental filtering: a FAIL validation needs a blocking finding
-	// that is still in scope.
-	signals = append(signals, validateFailSignals(wf, proposals, scope, dossier)...)
+	// After incremental filtering: a FAIL validation needs a P0/P1/P2 finding
+	// that is still in scope; a P2-only explanation is disclosed as a warning.
+	failSignals, failWarnings := validateFailSignals(wf, proposals, scope, dossier)
+	signals = append(signals, failSignals...)
+	warnings = mergeWarnings(warnings, failWarnings)
 	budgetExhausted := false
 	if max := wf.Spec.Budget.MaxTokens; max > 0 {
 		used := wf.Usage.TotalTokens()

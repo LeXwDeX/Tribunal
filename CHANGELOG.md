@@ -2,6 +2,12 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 修复
+
+- **validate 通道 `FAIL` 只对应 P2 finding 时不再使评审变为 `INCOMPLETE`**（[#676](https://github.com/LeXwDeX/Tribunal/issues/676)）：此前 `FAIL` 必须由一条范围内的 P0/P1 finding 解释，否则整条评审被判「未完成」，但契约要求有检查失败就必须写 `FAIL`，提示词又允许把边界问题报成 P2，模型的合法输出会被误判。现在范围内的 P0/P1/P2 finding 都能解释 `FAIL`；只有 P2 时不产生未解决信号，改为在评审提示里披露「验证通道判定失败，但对应问题均为 P2 级，不阻断评审结论」，P2 照常发布。没有任何 finding、finding 在增量范围外或只有 `info` 级别时仍判 `INCOMPLETE`。不改提示词、契约和数据库，可只替换镜像升级与回退；历史记录里旧文案的中文翻译保留。
+
 ## [1.10.2] - 2026-11-30
 
 本版是以修复为主的补丁版本：不新增数据库迁移（迁移文件仍为 `0001`、`0003`–`0037` 共 36 个），没有配置变更，可只替换镜像升级与回退。

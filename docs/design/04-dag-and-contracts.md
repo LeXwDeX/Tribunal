@@ -384,7 +384,8 @@ type Module struct {
 | reasoner | critical / notable / informational | P1 / P2 / info |
 | review | `BLOCKING` 且没有 finding | 一个 `review_blocking` 未解决信号 |
 | review | `evidence_status=insufficient` | 一个 `evidence_gap` 未解决信号（只缺少或未跑完 pipeline 本身不算证据不足） |
-| validate | `FAIL`，且增量过滤之后该节点没有仍在评审范围内的 P0/P1 finding | 一个 `review_blocking` 未解决信号，结论为 `INCOMPLETE`，不会是 `PASS`。该检查在 `gather` 中于增量过滤之后执行；后来被 `verify.N` 反证的 P1 仍算作代码证据，对应的 `FAIL` 视为已有解释 |
+| validate | `FAIL`，且增量过滤之后该节点没有仍在评审范围内的 P0/P1/P2 finding | 一个 `review_blocking` 未解决信号，结论为 `INCOMPLETE`，不会是 `PASS`。该检查在 `gather` 中于增量过滤之后执行；后来被 `verify.N` 反证的 P1 仍算作代码证据，对应的 `FAIL` 视为已有解释 |
+| validate | `FAIL`，且仍在评审范围内的 finding 最高只有 P2 | 不产生未解决信号，追加告警「验证通道判定失败，但对应问题均为 P2 级，不阻断评审结论」；P2 照常发布，结论不因此变为 `INCOMPLETE`（#676）。有 P0/P1 时由该 finding 自己阻断，不加这条告警 |
 | validate | `BLOCKED` | 报告告警「验证通道 BLOCKED：<原因>」；**不是**未解决信号，没有 CI 的项目可以 `PASS` |
 | validate | 检查结果 `PRE_EXISTING` | 与本次变更无关的既有失败，不产生 finding |
 | 任一路 | 节点失败、被取消或被跳过 | 一个 `evidence_gap` 未解决信号「lane X did not complete」，结论为 `INCOMPLETE`，不会是 `PASS`；已有 P0/P1 时保留 `BLOCKING` 并写入 warning |
@@ -430,7 +431,7 @@ for g in groups:
 
 无法定位条目的摘要折叠（仅摘要）：reasoner 等节点常输出没有 `path`、或位置不可用（`position_ok=false`）的 finding，它们往往与已经发布的行内问题是同一件事。渲染摘要时，已决定发布的非 `mark` 的无法定位组，若与某个已发布的行内组（`position_ok` 且非 `mark`）或按固定顺序（严重级别、内容丰富度、位置、ID）更早保留的无法定位组相似，则不在「无法定位到行的问题」中单独列出，也不计入摘要头部的严重级别计数，改为作为该组的「相关描述」引用：行内问题概览行下的缩进子项，或无法定位条目内的相关描述列表，最多 5 条，其余显示「另有 N 条」。相似判定：两者都有路径且路径或侧（新/旧）不同则不合并；摘要折叠的「标题内容一致」比行内折叠严格：先从文本中去掉停用词（存在、问题、配置、文件、处理等）再取中文二元组，因此跨停用词的片段不计；英文词（3 个字母以上）排除两个标题中标识符及限定名各部分；中文需共享至少 2 个二元组并覆盖候选标题二元组的 30%，英文需共享至少 2 个词且占并集的 50%。行内折叠的标题内容规则（停用二元组、至少 2 个共享二元组或英文词）不变，两者停用词表相互独立。被折叠的无法定位条目自带的「相关描述」随之并入引用它的条目，合并后去重并按级别、行号、ID 排序再取前 5 条。无法定位条目不会折叠到级别更低的条目下（候选级别高于对方则不合并），且两者级别相差不到 2 级才合并；该组标题中的非通用标识符须出现在对方标题或正文中，对方标题含标识符时反向亦然，并且标题内容一致（摘要折叠使用更严格的规则，见下）或标题加正文词集相似度 ≥ 0.45；对方为纯中文标题（无标识符）时，标题内容一致与正文词集相似须同时满足。纯中文长标题经常达不到严格的内容覆盖率，此时允许用正文中的文件/标识符作为补充证据：两份组（标题、正文、证据）中出现同一个文件路径、限定名或代码标识符（含 `.`、`_`、`/`、`-` 或内部大写，去掉通用词），且标题加正文词集相似度 ≥ 0.45，同样折叠。只与保留组比较，不链式扩散，结果与输入顺序无关。该折叠不修改任何输入组：已发布行内讨论的正文和发布键不变（不向已发帖的讨论追加内容），存储的 finding、票数、裁决、verdict 不变；commit status 描述与摘要头部使用同一折叠后的计数（`SummaryFoldedGroups`）。与所有已发布组都不相似的无法定位问题继续列出。
 
-最终完成条件由代码执行：`review` 通道 `evidence_status=insufficient`、`review` 为 BLOCKING 却没有 finding、`validate` 为 FAIL 却没有仍在范围内的 P0/P1 finding、某一路评审没有完成、材料或提示词覆盖缺口、完成 plan 后 included 文件未被分配等上游信号会合并进 `unresolved`。unresolved 只把原本的 `PASS` 覆盖为 INCOMPLETE，并在 summary 列出具体缺口；已有最终 `publish` 的 P0/P1 时 verdict 为 BLOCKING，不会被 INCOMPLETE 降级，缺口改为写入评审提示（`warnings`）。无法定位（无 `path`）的 finding 在增量过滤中保留并参与最终 verdict，`SynthesisResult.scope` 的 `unlocated` 记录其条数。`SynthesisResult.scope` 还以结构化字段记录本次评审范围（是否全量、增量文件、上次 head、`file_count`），摘要按本文件 §9.1 输出中文评审范围；存储的 summary 保留内部节点与原始缺口文本，评论按 §9.1 渲染为中文未完成原因与下一步。`DiffSummary.generated` 记录被跳过的生成文件数，跳过路径通过评审提示披露。
+最终完成条件由代码执行：`review` 通道 `evidence_status=insufficient`、`review` 为 BLOCKING 却没有 finding、`validate` 为 FAIL 却没有仍在范围内的 P0/P1/P2 finding、某一路评审没有完成、材料或提示词覆盖缺口、完成 plan 后 included 文件未被分配等上游信号会合并进 `unresolved`。unresolved 只把原本的 `PASS` 覆盖为 INCOMPLETE，并在 summary 列出具体缺口；已有最终 `publish` 的 P0/P1 时 verdict 为 BLOCKING，不会被 INCOMPLETE 降级，缺口改为写入评审提示（`warnings`）。无法定位（无 `path`）的 finding 在增量过滤中保留并参与最终 verdict，`SynthesisResult.scope` 的 `unlocated` 记录其条数。`SynthesisResult.scope` 还以结构化字段记录本次评审范围（是否全量、增量文件、上次 head、`file_count`），摘要按本文件 §9.1 输出中文评审范围；存储的 summary 保留内部节点与原始缺口文本，评论按 §9.1 渲染为中文未完成原因与下一步。`DiffSummary.generated` 记录被跳过的生成文件数，跳过路径通过评审提示披露。
 
 ---
 
